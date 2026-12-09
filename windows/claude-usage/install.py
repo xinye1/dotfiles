@@ -394,7 +394,7 @@ def status_report(ps_out, app, watchdog=None):
         stop = None
     if stop is not None:
         lines.append(f"stopped on purpose at {stop} "
-                     "(tray Exit, --stop or --no-start); the timer honours it until the next logon")
+                     "(tray Exit, --stop or --no-start); the timer honours it only if it is newer than this Windows logon")
     log = app / "tray.log"
     if log.exists():
         lines.append("log (last 5):")

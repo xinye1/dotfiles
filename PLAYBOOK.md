@@ -1903,7 +1903,8 @@ taking its mutex, and `--start` and the install remove it in Python. The exit *e
 choice. `--ensure` also starts the tray only while the Startup shortcut exists, because it stands in for that shortcut.
 Deleting the shortcut, which the README offers as the way to stop logon starts, therefore still
 stops every automatic start. A stop that lands while a check is running wins. Every run of
-`install.py` holds one lock (`$XDG_RUNTIME_DIR/claude-usage-tray.lock`), so `--stop` or an install
+`install.py` holds one lock (`$XDG_RUNTIME_DIR/claude-usage-tray.lock`, else `/tmp`; a shell and
+the user manager both have `/run/user/<uid>`, so they share it), so `--stop` or an install
 cannot finish between `--ensure`'s check and its start. The tray's Exit needs no lock, because it
 writes the marker before exiting, and `--ensure` reads the marker after its check. Review found
 the first attempt at this wrong. It re-read the marker just before starting, and that re-read also
