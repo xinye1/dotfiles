@@ -195,15 +195,20 @@ def status_snippet(ps1):
             """ForEach-Object { "pid=$($_.ProcessId)" }\n""")
 
 
-def ensure_snippet(ps1):
-    """The running trays, plus when this Windows logon began (epoch seconds).
+def ensure_snippet(ps1, lnk):
+    """The running trays, whether the logon shortcut exists, and when this
+    Windows logon began (epoch seconds).
+
+    The shortcut is the user's say on starting at logon (the README offers
+    deleting it to stop that), and --ensure stands in for a logon start that
+    did not happen, so without the shortcut there is nothing to stand in for.
 
     The logon is sihost.exe's start in this session: it starts once per
     sign-in and, unlike explorer.exe, is not restarted when the shell crashes.
     Boot time is the fallback, and a worse one: with Fast Startup a shutdown
     hibernates the kernel, so the boot time can predate many logons.
     """
-    return status_snippet(ps1) + """$me = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    return status_snippet(ps1) + f"if (Test-Path -LiteralPath {ps_literal(lnk)}) {{ 'shortcut=1' }}\n" + """$me = [Diagnostics.Process]::GetCurrentProcess().SessionId
 $s = Get-Process sihost -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $me } | Sort-Object StartTime | Select-Object -First 1
 $t = if ($s) { $s.StartTime } else { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }
 "logon=$(([DateTimeOffset]$t).ToUnixTimeSeconds())"
@@ -211,18 +216,21 @@ $t = if ($s) { $s.StartTime } else { (Get-CimInstance Win32_OperatingSystem).Las
 
 
 def parse_ps(ps_out):
-    """(pids, logon epoch or None) from status_snippet/ensure_snippet output."""
-    pids, logon = [], None
+    """(pids, logon epoch or None, shortcut present) from status_snippet /
+    ensure_snippet output."""
+    pids, logon, shortcut = [], None, False
     for line in ps_out.splitlines():
         key, _, value = line.strip().partition("=")
         if key == "pid":
             pids.append(value)
+        elif key == "shortcut":
+            shortcut = value == "1"
         elif key == "logon":
             try:
                 logon = int(value)
             except ValueError:
                 pass
-    return pids, logon
+    return pids, logon, shortcut
 
 
 def ensure_decision(ps_out, installed, stopped_at):
@@ -234,11 +242,13 @@ def ensure_decision(ps_out, installed, stopped_at):
     the Startup folder. With the logon unknown, a marker counts: restarting a
     tray someone exited is the worse mistake than leaving one down.
     """
-    pids, logon = parse_ps(ps_out)
+    pids, logon, shortcut = parse_ps(ps_out)
     if not installed:
         return "not installed"
     if pids:
         return "running"
+    if not shortcut:
+        return "no logon shortcut"
     if stopped_at is not None and (logon is None or stopped_at >= logon):
         return "stopped on purpose"
     return "start"
@@ -340,7 +350,7 @@ def append_log(app, message):
 
 def status_report(ps_out, app, watchdog=None):
     """Plain-language state from the process list and the files in APP_DIR."""
-    pids, _ = parse_ps(ps_out)
+    pids, _, _ = parse_ps(ps_out)
     lines = [f"tray: {'running, pid ' + ', '.join(pids) if pids else 'not running'}"]
     if not (app / "config.json").exists():
         lines.append("install: not installed")
@@ -426,9 +436,13 @@ def main(argv=None):
     ps1_win = f"{app_win}\\{TRAY_PS1.name}"
     if args.ensure:
         marker = app / STOPPED
-        decision = ensure_decision(run_powershell(ensure_snippet(ps1_win)),
+        decision = ensure_decision(run_powershell(ensure_snippet(ps1_win, lnk_win)),
                                    (app / TRAY_PS1.name).exists(),
                                    marker.stat().st_mtime if marker.exists() else None)
+        if decision == "start" and marker.exists():
+            # A --stop or Exit landed while the check ran: it wins. (The tray
+            # clears the marker when it starts, so a stop must not race that.)
+            decision = "stopped on purpose"
         if decision == "start":
             run_powershell(start_snippet(app_win, ps1_win))
             append_log(app, "watchdog: tray was not running; started it from WSL")

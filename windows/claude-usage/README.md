@@ -48,7 +48,9 @@ item stops it until the next logon.
 Windows sometimes skips the Startup folder at sign-in. On 2026-12-02 the tray was down for a week
 because of that. So a systemd user timer inside WSL, `claude-usage-tray.timer`, runs `--ensure`
 1 minute after WSL starts and every 5 minutes after that. If the tray is installed and not running,
-it starts it and writes `watchdog: tray was not running; started it from WSL` in the log. It only
+it starts it and writes `watchdog: tray was not running; started it from WSL` in the log. It
+does this only while `Claude Usage.lnk` exists: it stands in for a logon start that didn't happen,
+so deleting the shortcut still stops all automatic starts. It only
 runs while WSL is up, so it never boots WSL itself.
 
 It does **not** undo a stop you chose. Exit, `--stop` and `install.py --no-start` each write a

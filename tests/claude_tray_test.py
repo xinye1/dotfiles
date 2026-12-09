@@ -199,8 +199,8 @@ class WatchdogTest(unittest.TestCase):
     stayed down a week with nothing to bring it back (PLAYBOOK §9.31)."""
 
     LOGON = 1_764_667_098
-    RUNNING = "pid=42\nlogon=1764667098\n"
-    DOWN = "logon=1764667098\n"
+    RUNNING = "pid=42\nshortcut=1\nlogon=1764667098\n"
+    DOWN = "shortcut=1\nlogon=1764667098\n"
 
     def test_starts_an_installed_tray_that_is_down(self):
         self.assertEqual(inst.ensure_decision(self.DOWN, True, None), "start")
@@ -220,15 +220,21 @@ class WatchdogTest(unittest.TestCase):
         self.assertEqual(inst.ensure_decision(self.DOWN, True, self.LOGON - 60), "start")
 
     def test_unknown_logon_keeps_the_stop(self):
-        self.assertEqual(inst.ensure_decision("", True, self.LOGON - 60), "stopped on purpose")
-        self.assertEqual(inst.ensure_decision("logon=\n", True, None), "start")
+        self.assertEqual(inst.ensure_decision("shortcut=1\n", True, self.LOGON - 60), "stopped on purpose")
+        self.assertEqual(inst.ensure_decision("shortcut=1\nlogon=\n", True, None), "start")
+
+    def test_a_deleted_shortcut_means_no_automatic_start(self):
+        # The README's way to stop logon starts is deleting the shortcut; the
+        # timer must not start the tray behind it.
+        self.assertEqual(inst.ensure_decision("logon=1764667098\n", True, None), "no logon shortcut")
 
     def test_ensure_snippet_reports_this_sessions_logon(self):
-        s = inst.ensure_snippet(r"C:\L\ClaudeUsage\ClaudeUsageTray.ps1")
+        s = inst.ensure_snippet(r"C:\L\ClaudeUsage\ClaudeUsageTray.ps1", r"C:\S\Claude Usage.lnk")
         self.assertIn(inst.status_snippet(r"C:\L\ClaudeUsage\ClaudeUsageTray.ps1"), s)
         self.assertIn("Get-Process sihost", s)
         self.assertIn("$_.SessionId -eq $me", s)
         self.assertIn('"logon=', s)
+        self.assertIn(r"Test-Path -LiteralPath 'C:\S\Claude Usage.lnk'", s)
 
     def test_units_carry_what_the_user_manager_lacks(self):
         units = inst.unit_files("/usr/bin/python3", "/r/windows/claude-usage/install.py", "Ubuntu",

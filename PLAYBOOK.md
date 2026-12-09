@@ -1898,7 +1898,11 @@ many logons under Fast Startup. If the logon is unknown, the marker counts, beca
 tray someone exited is the worse mistake. Any start clears the marker: the tray removes it after
 taking its mutex, and `--start` and the install remove it in Python. The exit *event* that
 `install.py` uses to restart the tray writes no marker, because only the Exit menu item is a
-choice. The decision is `ensure_decision()`, kept pure so it is testable. Checked live through the
+choice. It also restarts only while the Startup shortcut exists, because it stands in for that shortcut.
+Deleting the shortcut, which the README offers as the way to stop logon starts, therefore still
+stops every automatic start. A stop that lands while a check is running wins: the marker is
+re-read just before the start, because the tray clears it on start. The decision is
+`ensure_decision()`, kept pure so it is testable. Checked live through the
 real service, in each of its three states: running, stopped this logon, and stopped before this
 logon (started it).
 
