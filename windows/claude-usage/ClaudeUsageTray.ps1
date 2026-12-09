@@ -689,9 +689,13 @@ $LogPath = Join-Path $StateDir 'tray.log'
 $NotifyPath = Join-Path $StateDir 'notify.json'
 $NotifyOn = [bool](Get-OptionalValue $config 'notify' $true)
 $IconPngPath = Join-Path $StateDir 'icon.png'
+# Present while the tray was stopped on purpose; install.py --ensure (the WSL
+# timer) leaves the tray down while it is newer than this logon.
+$StoppedPath = Join-Path $StateDir 'stopped'
 
 $mutex = New-Object Threading.Mutex($false, 'Local\ClaudeUsageTray')
 if (-not $mutex.WaitOne(0)) { return }   # one tray per session; install.py restarts it
+Remove-Item -LiteralPath $StoppedPath -ErrorAction SilentlyContinue   # running is wanted
 # install.py sets this to stop the tray before replacing it. Exiting on a
 # signal, rather than being killed, is what removes the icon: a killed
 # process leaves a ghost in the notification area until the mouse passes it.
@@ -953,7 +957,10 @@ $menu = New-Object Windows.Forms.ContextMenuStrip
     Show-Toast 'Claude usage' 'Notifications are working. Limits notify at 70%, 90% and 100%, and again when they reset.' ([Windows.Forms.ToolTipIcon]::Info) })
 [void]$menu.Items.Add('Open log', $null, { if (Test-Path $LogPath) { Start-Process notepad.exe $LogPath } })
 [void]$menu.Items.Add('-')
-[void]$menu.Items.Add('Exit', $null, { $tray.Visible = $false; [Windows.Forms.Application]::Exit() })
+[void]$menu.Items.Add('Exit', $null, {
+    # A chosen exit, unlike install.py's exit event: the WSL timer must not undo it.
+    try { Set-Content -LiteralPath $StoppedPath -Value (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') } catch { }
+    $tray.Visible = $false; [Windows.Forms.Application]::Exit() })
 $tray.ContextMenuStrip = $menu
 
 $poll = New-Object Windows.Forms.Timer; $poll.Interval = 250

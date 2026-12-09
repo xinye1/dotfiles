@@ -7,6 +7,7 @@ Run from inside WSL, in the distro whose ~/.claude the tray should report on:
     python3 windows/claude-usage/install.py --palette gruvbox
     python3 windows/claude-usage/install.py --uninstall
     python3 windows/claude-usage/install.py --status | --start | --stop
+    python3 windows/claude-usage/install.py --ensure        # the WSL timer's job
 
 Operational cheat sheet: README.md beside this file. What it does
 (PLAYBOOK §9.31): copies ClaudeUsageTray.ps1 to
@@ -14,7 +15,10 @@ Operational cheat sheet: README.md beside this file. What it does
 python3 and claude_usage.py the tray runs through `wsl.exe --exec`, and the
 palette's roles rendered from palettes.toml, so the repo itself carries no hex
 — puts a shortcut in the Startup folder, and restarts the tray so the update
-takes effect. Re-running it is the update procedure after a `git pull` that
+takes effect. Where this WSL runs systemd it also installs a user timer that
+runs `--ensure` every few minutes: the Startup folder is the only logon trigger
+and Windows has skipped it, so WSL starts the tray when it should be running
+and is not. Re-running it is the update procedure after a `git pull` that
 touches the tray script; Python-side changes need nothing, because the tray
 runs claude_usage.py straight from this checkout.
 
@@ -27,6 +31,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -42,7 +47,12 @@ EXIT_EVENT = r"Local\ClaudeUsageTray.Exit"   # ClaudeUsageTray.ps1 listens on it
 # Every file the tray or this script creates in APP_DIR: --uninstall removes
 # exactly these and then the directory only if that left it empty.
 OWNED = ("ClaudeUsageTray.ps1", "config.json", "last.json", "notify.json",
-         "icon.png", "tray.log", "tray.log.1")
+         "icon.png", "tray.log", "tray.log.1", "stopped")
+# Written when the tray is stopped on purpose (its Exit item, --stop,
+# --no-start); --ensure leaves the tray down while it is newer than this logon.
+STOPPED = "stopped"
+UNIT = "claude-usage-tray"    # the WSL-side systemd user .service and .timer
+ENSURE_EVERY = "5min"
 TOAST_NAME = "Claude usage"   # the tray's $ToastName; --uninstall finds its keys by it
 
 
@@ -185,9 +195,152 @@ def status_snippet(ps1):
             """ForEach-Object { "pid=$($_.ProcessId)" }\n""")
 
 
-def status_report(ps_out, app):
+def ensure_snippet(ps1):
+    """The running trays, plus when this Windows logon began (epoch seconds).
+
+    The logon is sihost.exe's start in this session: it starts once per
+    sign-in and, unlike explorer.exe, is not restarted when the shell crashes.
+    Boot time is the fallback, and a worse one: with Fast Startup a shutdown
+    hibernates the kernel, so the boot time can predate many logons.
+    """
+    return status_snippet(ps1) + """$me = [Diagnostics.Process]::GetCurrentProcess().SessionId
+$s = Get-Process sihost -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $me } | Sort-Object StartTime | Select-Object -First 1
+$t = if ($s) { $s.StartTime } else { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }
+"logon=$(([DateTimeOffset]$t).ToUnixTimeSeconds())"
+"""
+
+
+def parse_ps(ps_out):
+    """(pids, logon epoch or None) from status_snippet/ensure_snippet output."""
+    pids, logon = [], None
+    for line in ps_out.splitlines():
+        key, _, value = line.strip().partition("=")
+        if key == "pid":
+            pids.append(value)
+        elif key == "logon":
+            try:
+                logon = int(value)
+            except ValueError:
+                pass
+    return pids, logon
+
+
+def ensure_decision(ps_out, installed, stopped_at):
+    """What --ensure does: 'start', or why not.
+
+    `stopped_at` is the stop marker's mtime (None when absent). A stop counts
+    only within the logon it was made in — the README promises the tray back
+    at the next logon, and this is what keeps that promise when Windows skips
+    the Startup folder. With the logon unknown, a marker counts: restarting a
+    tray someone exited is the worse mistake than leaving one down.
+    """
+    pids, logon = parse_ps(ps_out)
+    if not installed:
+        return "not installed"
+    if pids:
+        return "running"
+    if stopped_at is not None and (logon is None or stopped_at >= logon):
+        return "stopped on purpose"
+    return "start"
+
+
+def unit_files(python, script, distro, powershell):
+    """The WSL-side watchdog: {filename: text} for ~/.config/systemd/user.
+
+    The user manager's environment has neither WSL_DISTRO_NAME nor the
+    Windows PATH entries a login shell gets, so the unit carries both.
+    """
+    path = f"{Path(powershell).parent}:/usr/local/bin:/usr/bin:/bin"
+    service = f"""[Unit]
+Description=Start the Windows Claude usage tray if it should be running and is not
+Documentation=file://{Path(script).parent / 'README.md'}
+
+[Service]
+Type=oneshot
+Environment="WSL_DISTRO_NAME={distro}"
+Environment="PATH={path}"
+ExecStart="{python}" "{script}" --ensure
+"""
+    timer = f"""[Unit]
+Description=Check the Windows Claude usage tray every {ENSURE_EVERY}
+
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec={ENSURE_EVERY}
+
+[Install]
+WantedBy=timers.target
+"""
+    return {f"{UNIT}.service": service, f"{UNIT}.timer": timer}
+
+
+def systemd_user_dir(env):
+    return Path(env.get("XDG_CONFIG_HOME") or Path(env.get("HOME", "~")).expanduser() / ".config") / "systemd" / "user"
+
+
+def have_systemd():
+    return Path("/run/systemd/system").is_dir() and shutil.which("systemctl") is not None
+
+
+def systemctl(*args):
+    return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
+
+
+def install_watchdog(python):
+    """Write and enable the timer; False when this WSL has no systemd."""
+    if not have_systemd():
+        return False
+    d = systemd_user_dir(os.environ)
+    d.mkdir(parents=True, exist_ok=True)
+    units = unit_files(python, Path(__file__).resolve(), os.environ["WSL_DISTRO_NAME"],
+                       shutil.which("powershell.exe"))
+    for name, text in units.items():
+        (d / name).write_text(text)
+    systemctl("daemon-reload")
+    r = systemctl("enable", "--now", f"{UNIT}.timer")
+    if r.returncode != 0:
+        raise SystemExit(f"install: enabling {UNIT}.timer failed:\n{r.stderr.strip()}")
+    return True
+
+
+def remove_watchdog():
+    d = systemd_user_dir(os.environ)
+    if not (d / f"{UNIT}.timer").exists() and not (d / f"{UNIT}.service").exists():
+        return
+    if have_systemd():
+        systemctl("disable", "--now", f"{UNIT}.timer")
+    for suffix in (".timer", ".service"):
+        (d / f"{UNIT}{suffix}").unlink(missing_ok=True)
+    if have_systemd():
+        systemctl("daemon-reload")
+
+
+def watchdog_state():
+    if not (systemd_user_dir(os.environ) / f"{UNIT}.timer").exists():
+        return "not installed (re-run install.py)" if have_systemd() else "none (no systemd in this WSL)"
+    return systemctl("is-active", f"{UNIT}.timer").stdout.strip() or "unknown"
+
+
+def mark_stopped(app, stopped):
+    marker = app / STOPPED
+    if stopped:
+        marker.write_text(time.strftime("%Y-%m-%d %H:%M:%S\n"))
+    else:
+        marker.unlink(missing_ok=True)
+
+
+def append_log(app, message):
+    """A line in the tray's own log, so --status and Open log show it."""
+    try:
+        with open(app / "tray.log", "a", newline="\r\n") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}\n")
+    except OSError:
+        pass
+
+
+def status_report(ps_out, app, watchdog=None):
     """Plain-language state from the process list and the files in APP_DIR."""
-    pids = [l.split("=", 1)[1] for l in ps_out.splitlines() if l.startswith("pid=")]
+    pids, _ = parse_ps(ps_out)
     lines = [f"tray: {'running, pid ' + ', '.join(pids) if pids else 'not running'}"]
     if not (app / "config.json").exists():
         lines.append("install: not installed")
@@ -199,6 +352,11 @@ def status_report(ps_out, app):
                      f"palette {cfg.get('palette')!r}")
     except (OSError, ValueError) as e:
         lines.append(f"config: unreadable ({e})")
+    if watchdog is not None:
+        lines.append(f"watchdog: {UNIT}.timer {watchdog}")
+    if (app / STOPPED).exists():
+        lines.append(f"stopped on purpose at {(app / STOPPED).read_text().strip()} "
+                     "(tray Exit, --stop or --no-start): the watchdog leaves it down until next logon")
     log = app / "tray.log"
     if log.exists():
         lines.append("log (last 5):")
@@ -247,6 +405,9 @@ def main(argv=None):
     mode.add_argument("--start", action="store_true", help="start the installed tray")
     mode.add_argument("--stop", action="store_true", help="stop the tray (it returns at next logon)")
     mode.add_argument("--status", action="store_true", help="is it running, and the log's tail")
+    mode.add_argument("--ensure", action="store_true",
+                      help="start the tray if it is installed, not running and not stopped "
+                      "on purpose this logon (what the WSL timer runs)")
     args = ap.parse_args(argv)
 
     distro = os.environ.get("WSL_DISTRO_NAME")
@@ -263,20 +424,34 @@ def main(argv=None):
     app = to_wsl(local) / APP_DIR
 
     ps1_win = f"{app_win}\\{TRAY_PS1.name}"
+    if args.ensure:
+        marker = app / STOPPED
+        decision = ensure_decision(run_powershell(ensure_snippet(ps1_win)),
+                                   (app / TRAY_PS1.name).exists(),
+                                   marker.stat().st_mtime if marker.exists() else None)
+        if decision == "start":
+            run_powershell(start_snippet(app_win, ps1_win))
+            append_log(app, "watchdog: tray was not running; started it from WSL")
+        print(f"ensure: {decision}")
+        return
     if args.stop:
         run_powershell(stop_snippet(ps1_win))
+        if app.is_dir():
+            mark_stopped(app, True)
         print("install: tray stopped; it starts again at next logon (or --start)")
         return
     if args.start:
         if not (app / TRAY_PS1.name).exists():
             raise SystemExit("install: not installed; run install.py without flags first")
+        mark_stopped(app, False)
         run_powershell(start_snippet(app_win, ps1_win))
         print("install: tray started")
         return
     if args.status:
-        print(status_report(run_powershell(status_snippet(ps1_win)), app))
+        print(status_report(run_powershell(status_snippet(ps1_win)), app, watchdog_state()))
         return
     if args.uninstall:
+        remove_watchdog()
         run_powershell(stop_snippet(ps1_win) + uninstall_snippet(lnk_win))
         for name in OWNED:
             (app / name).unlink(missing_ok=True)
@@ -294,9 +469,13 @@ def main(argv=None):
     app.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(TRAY_PS1, app / TRAY_PS1.name)
     (app / "config.json").write_text(json.dumps(config, indent=2) + "\n")
+    mark_stopped(app, args.no_start)
     run_powershell(install_snippet(lnk_win, app_win, ps1_win, not args.no_start))
+    watchdog = install_watchdog(config["python"])
     print(f"install: tray script and config in {app_win}")
     print(f"install: starts at logon via {lnk_win}")
+    print(f"install: WSL timer {UNIT}.timer starts it within {ENSURE_EVERY} if it is not running"
+          if watchdog else "install: no systemd in this WSL, so no restart timer: logon shortcut only")
     print(f"install: reports on WSL distro {distro!r} with palette {palette!r}"
           + ("" if args.no_start else "; started"))
     print("install: notifications " + ("off" if args.no_notify else

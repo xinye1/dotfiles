@@ -15,6 +15,9 @@ python3 windows/claude-usage/install.py                    # install, or update 
 python3 windows/claude-usage/install.py --uninstall        # remove everything it installed
 ```
 
+The install also sets up a **WSL restart timer** if this WSL runs systemd, which it does by default
+on current WSL. See *If it isn't running*, below.
+
 Re-run the plain install after any `git pull` that touches `ClaudeUsageTray.ps1`. Changes to
 `claude_usage.py` need nothing: the tray runs it straight from this checkout. Install options
 (combine freely; each re-run rewrites the config):
@@ -24,20 +27,42 @@ Re-run the plain install after any `git pull` that touches `ClaudeUsageTray.ps1`
 | `--palette gruvbox` | panel colours from another `palettes.toml` palette (default: the one `theme` last applied, else nord) |
 | `--interval 120` | seconds between data refreshes (default 60; the API itself is still called at most every 5 min) |
 | `--no-notify` | no toasts |
-| `--no-start` | install without starting it now |
+| `--no-start` | install without starting it now (the restart timer leaves it down until next logon too) |
 | `--python /path/python3` | interpreter inside WSL (default `/usr/bin/python3`) |
 
 ## Start, stop, check
 
 ```sh
-python3 windows/claude-usage/install.py --status   # running? config, last 5 log lines
+python3 windows/claude-usage/install.py --status   # running? restart timer, config, last 5 log lines
 python3 windows/claude-usage/install.py --stop     # stop now; it comes back at next logon
 python3 windows/claude-usage/install.py --start    # start it again
+python3 windows/claude-usage/install.py --ensure   # what the restart timer runs: start it if it should be up
 ```
 
 It **starts at logon** from `Claude Usage.lnk` in the Startup folder (`Win+R` → `shell:startup`).
 To stop it starting at logon, run `--uninstall`, or delete that shortcut. The tray menu's **Exit**
 item stops it until the next logon.
+
+### If it isn't running
+
+Windows sometimes skips the Startup folder at sign-in. On 2026-12-02 the tray was down for a week
+because of that. So a systemd user timer inside WSL, `claude-usage-tray.timer`, runs `--ensure`
+1 minute after WSL starts and every 5 minutes after that. If the tray is installed and not running,
+it starts it and writes `watchdog: tray was not running; started it from WSL` in the log. It only
+runs while WSL is up, so it never boots WSL itself.
+
+It does **not** undo a stop you chose. Exit, `--stop` and `install.py --no-start` each write a
+`stopped` file next to the tray. While that file is newer than your current Windows sign-in, the
+timer leaves the tray down. From the next sign-in onwards the old stop no longer counts, so a skipped
+Startup folder is still recovered. Any start (logon, `--start`, an install) removes the file.
+
+```sh
+systemctl --user list-timers claude-usage-tray.timer          # when it next checks
+journalctl --user -u claude-usage-tray.service -o cat | grep ensure   # what each check decided
+```
+
+`--status` shows the timer's state and any chosen stop. If WSL has no systemd, the install says so
+and the logon shortcut is the only trigger.
 
 ## Using it
 
@@ -84,10 +109,12 @@ that choice alone.
 |---|---|
 | `%LOCALAPPDATA%\ClaudeUsage\` | `ClaudeUsageTray.ps1` (a copy), `config.json`, `last.json` (last snapshot), `notify.json` (what has been notified), `icon.png`, `tray.log` |
 | `shell:startup\Claude Usage.lnk` | the logon entry |
+| `%LOCALAPPDATA%\ClaudeUsage\stopped` | present while the tray was stopped on purpose (Exit, `--stop`, `--no-start`) |
+| WSL: `~/.config/systemd/user/claude-usage-tray.{service,timer}` | the restart timer (generated, not a stow package: it names this distro and the Windows `PATH`) |
 | `HKCU\Software\Classes\AppUserModelId\Microsoft.Explorer.Notification.{…}` | the toast sender's name and icon |
 | `HKCU\Control Panel\NotifyIconSettings\<id>` | Windows' own record of the icon; the tray sets `IsPromoted` once |
 
-`--uninstall` removes the first three. The last one belongs to Windows and is left in place.
+`--uninstall` removes the first five. The last one belongs to Windows and is left in place.
 
 ## Troubleshooting
 

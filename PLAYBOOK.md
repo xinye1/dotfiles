@@ -1862,6 +1862,7 @@ python3 windows/claude-usage/install.py                  # also the update, afte
 python3 windows/claude-usage/install.py --palette gruvbox
 python3 windows/claude-usage/install.py --uninstall
 python3 windows/claude-usage/install.py --status | --start | --stop
+python3 windows/claude-usage/install.py --ensure          # the WSL timer's job
 ```
 
 It copies the `.ps1` to `%LOCALAPPDATA%\ClaudeUsage` (a copy, not a `\\wsl.localhost` path: that
@@ -1873,6 +1874,33 @@ Usage.lnk` in the Startup folder, and restarts the tray. The restart signals the
 until hovered), then kills whatever is left after 5 s. A `Local\ClaudeUsageTray` mutex keeps it to
 one per session. `--uninstall` deletes only the files it knows it created, then the directory if
 that left it empty.
+
+**The logon shortcut is not enough on its own, so WSL keeps the tray up.** Windows restarted on
+2026-12-02 and the tray did not come back. The shortcut was still there and unchanged, and the
+installed script was identical to the repo's. But the PowerShell event log (which covered that
+morning) has no launch of the tray at that sign-in. AutoHotkey, which starts from the same Startup
+folder, started a day later. So Windows skipped the folder, and nothing ever retried: the icon was
+gone for a week before anyone noticed, and the tray's own log only stopped. Where WSL runs systemd,
+`install.py` now generates the user units `claude-usage-tray.{service,timer}`. They run
+`install.py --ensure` 1 minute after WSL starts and every 5 minutes after that, and start the tray
+when it is installed and not running. They are generated, not a `systemd` stow package, because
+they hold this distro's name and the Windows `PATH`. The user manager has neither
+`WSL_DISTRO_NAME` nor `/mnt/c/…/WindowsPowerShell` on its `PATH`, and the sway machine must not get
+them at all. Interop works from a user unit and reaches the interactive session (session 1, the
+same as a shell's; measured). The timer runs only while WSL is up, so it cannot break the rule
+that nothing on a timer boots WSL.
+The hard part is **not undoing a chosen stop**. The README promises that Exit stops the tray *until
+the next logon*. So Exit, `--stop` and `--no-start` write a `stopped` marker, and `--ensure`
+respects it only while it is newer than the current logon. That way a skipped Startup folder after
+an old Exit still gets recovered. The logon time is `sihost.exe`'s start in this session. It
+starts once per sign-in, while explorer.exe is restarted on a shell crash, and boot time predates
+many logons under Fast Startup. If the logon is unknown, the marker counts, because restarting a
+tray someone exited is the worse mistake. Any start clears the marker: the tray removes it after
+taking its mutex, and `--start` and the install remove it in Python. The exit *event* that
+`install.py` uses to restart the tray writes no marker, because only the Exit menu item is a
+choice. The decision is `ensure_decision()`, kept pure so it is testable. Checked live through the
+real service, in each of its three states: running, stopped this logon, and stopped before this
+logon (started it).
 
 **Notifications are edge-triggered and remembered.** A limit's band is 0 below 70%, then 70
 (`warning`), 90 (`critical`) and 100 (reached) — the first two straight from the snapshot's
@@ -1952,8 +1980,9 @@ defines a function when execution reaches it**, so a startup statement above a d
 at runtime only — the tray's toast naming did exactly that, logged and silent.
 
 **Tests.** `tests/claude_tray_test.py` covers `install.py` (palette choice, roles, config,
-PowerShell quoting, the shortcut command, `--status`, the uninstall's key filter, and the
-exit-event name, toast name and schema matching the `.ps1`)
+PowerShell quoting, the shortcut command, `--status`, the uninstall's key filter, the
+`--ensure` decision and units, and the exit-event name, stop-marker name, toast name and schema
+matching the `.ps1`)
 and drives `tests/claude_tray_test.ps1` with fixtures written by the **real** `snapshot()`, so a
 shape change fails at the boundary rather than on the desktop. The PowerShell half needs
 `powershell.exe`, so it runs in WSL and is a reported **skip** on the sway desktop. It paints every
@@ -1974,7 +2003,7 @@ panel without a desktop session:
 powershell -File ClaudeUsageTray.ps1 -Snapshot snap.json -RenderPanel panel.png -RenderIcon icon.png [-Idle]
 ```
 
-**When it misbehaves:** `install.py --status`; right-click > Open log
+**When it misbehaves:** `install.py --status` (it also shows the timer and any chosen stop); right-click > Open log
 (`%LOCALAPPDATA%\ClaudeUsage\tray.log`, collector stderr included); run the collector by hand in
 WSL — `python3 waybar/.config/waybar/scripts/claude_usage.py --json`; re-run `install.py` to
 restart it. The README has the full list.
