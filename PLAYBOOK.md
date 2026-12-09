@@ -1882,13 +1882,15 @@ morning) has no launch of the tray at that sign-in. AutoHotkey, which starts fro
 folder, started a day later. So Windows skipped the folder, and nothing ever retried: the icon was
 gone for a week before anyone noticed, and the tray's own log only stopped. Where WSL runs systemd,
 `install.py` now generates the user units `claude-usage-tray.{service,timer}`. They run
-`install.py --ensure` 1 minute after WSL starts and every 5 minutes after that, and start the tray
+`install.py --ensure` 1 minute after the WSL user manager starts and every 5 minutes after that, and start the tray
 when it is installed and not running. They are generated, not a `systemd` stow package, because
 they hold this distro's name and the Windows `PATH`. The user manager has neither
 `WSL_DISTRO_NAME` nor `/mnt/c/…/WindowsPowerShell` on its `PATH`, and the sway machine must not get
 them at all. Interop works from a user unit and reaches the interactive session (session 1, the
 same as a shell's; measured). The timer runs only while WSL is up, so it cannot break the rule
-that nothing on a timer boots WSL.
+that nothing on a timer boots WSL. It is not lingering (`Linger=no`), so it runs while a WSL user
+session exists, which is whenever a WSL shell is open. That is when Claude Code runs, so that is
+when the usage is worth showing.
 The hard part is **not undoing a chosen stop**. The README promises that Exit stops the tray *until
 the next logon*. So Exit, `--stop` and `--no-start` write a `stopped` marker, and `--ensure`
 respects it only while it is newer than the current logon. That way a skipped Startup folder after
@@ -1898,10 +1900,15 @@ many logons under Fast Startup. If the logon is unknown, the marker counts, beca
 tray someone exited is the worse mistake. Any start clears the marker: the tray removes it after
 taking its mutex, and `--start` and the install remove it in Python. The exit *event* that
 `install.py` uses to restart the tray writes no marker, because only the Exit menu item is a
-choice. It also restarts only while the Startup shortcut exists, because it stands in for that shortcut.
+choice. `--ensure` also starts the tray only while the Startup shortcut exists, because it stands in for that shortcut.
 Deleting the shortcut, which the README offers as the way to stop logon starts, therefore still
-stops every automatic start. A stop that lands while a check is running wins: the marker is
-re-read just before the start, because the tray clears it on start. The decision is
+stops every automatic start. A stop that lands while a check is running wins. Every run of
+`install.py` holds one lock (`$XDG_RUNTIME_DIR/claude-usage-tray.lock`), so `--stop` or an install
+cannot finish between `--ensure`'s check and its start. The tray's Exit needs no lock, because it
+writes the marker before exiting, and `--ensure` reads the marker after its check. Review found
+the first attempt at this wrong. It re-read the marker just before starting, and that re-read also
+caught a marker from an *earlier* logon, which would have blocked recovery in exactly the case the
+timer exists for. The decision is
 `ensure_decision()`, kept pure so it is testable. Checked live through the
 real service, in each of its three states: running, stopped this logon, and stopped before this
 logon (started it).

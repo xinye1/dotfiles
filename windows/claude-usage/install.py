@@ -26,11 +26,13 @@ Stdlib only, like claude_usage.py.
 """
 import argparse
 import base64
+import fcntl
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from pathlib import Path
@@ -331,6 +333,28 @@ def watchdog_state():
     return systemctl("is-active", f"{UNIT}.timer").stdout.strip() or "unknown"
 
 
+def stopped_at(app):
+    """The stop marker's mtime, or None; a marker removed mid-read is absent."""
+    try:
+        return (app / STOPPED).stat().st_mtime
+    except FileNotFoundError:
+        return None
+
+
+def held_lock(env):
+    """Serialises every run of this script on the machine.
+
+    --ensure checks and then starts; without the lock, a --stop (or an
+    install's restart, or --no-start) could finish between the two, and
+    the timer would start the tray straight after it was stopped. The
+    tray's own Exit needs no lock: it writes the marker before exiting.
+    """
+    d = Path(env.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
+    fh = open(d / "claude-usage-tray.lock", "a")
+    fcntl.flock(fh, fcntl.LOCK_EX)
+    return fh
+
+
 def mark_stopped(app, stopped):
     marker = app / STOPPED
     if stopped:
@@ -364,9 +388,13 @@ def status_report(ps_out, app, watchdog=None):
         lines.append(f"config: unreadable ({e})")
     if watchdog is not None:
         lines.append(f"watchdog: {UNIT}.timer {watchdog}")
-    if (app / STOPPED).exists():
-        lines.append(f"stopped on purpose at {(app / STOPPED).read_text().strip()} "
-                     "(tray Exit, --stop or --no-start): the watchdog leaves it down until next logon")
+    try:
+        stop = (app / STOPPED).read_text().strip()
+    except FileNotFoundError:
+        stop = None
+    if stop is not None:
+        lines.append(f"stopped on purpose at {stop} "
+                     "(tray Exit, --stop or --no-start); the timer honours it until the next logon")
     log = app / "tray.log"
     if log.exists():
         lines.append("log (last 5):")
@@ -428,6 +456,7 @@ def main(argv=None):
         raise SystemExit("install: --interval below 15s would only burn CPU; the "
                          "API is cached for 300s regardless")
 
+    lock = held_lock(os.environ)   # noqa: F841 - held until exit
     local, startup = windows_folders()
     app_win = f"{local}\\{APP_DIR}"
     lnk_win = f"{startup}\\{SHORTCUT}"
@@ -435,14 +464,10 @@ def main(argv=None):
 
     ps1_win = f"{app_win}\\{TRAY_PS1.name}"
     if args.ensure:
-        marker = app / STOPPED
-        decision = ensure_decision(run_powershell(ensure_snippet(ps1_win, lnk_win)),
-                                   (app / TRAY_PS1.name).exists(),
-                                   marker.stat().st_mtime if marker.exists() else None)
-        if decision == "start" and marker.exists():
-            # A --stop or Exit landed while the check ran: it wins. (The tray
-            # clears the marker when it starts, so a stop must not race that.)
-            decision = "stopped on purpose"
+        # The marker is read after the check: the tray's Exit writes it before
+        # exiting, so a check that no longer sees the tray finds the marker.
+        ps_out = run_powershell(ensure_snippet(ps1_win, lnk_win))
+        decision = ensure_decision(ps_out, (app / TRAY_PS1.name).exists(), stopped_at(app))
         if decision == "start":
             run_powershell(start_snippet(app_win, ps1_win))
             append_log(app, "watchdog: tray was not running; started it from WSL")

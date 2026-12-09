@@ -24,6 +24,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import unittest.mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -257,6 +258,73 @@ class WatchdogTest(unittest.TestCase):
         # but the order is the intent).
         self.assertIn("Set-Content -LiteralPath $StoppedPath", text)
         self.assertLess(text.index("$mutex.WaitOne(0)"), text.index("Remove-Item -LiteralPath $StoppedPath"))
+
+    def test_stopped_at_treats_a_vanished_marker_as_absent(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertIsNone(inst.stopped_at(Path(td)))
+            inst.mark_stopped(Path(td), True)
+            self.assertIsInstance(inst.stopped_at(Path(td)), float)
+
+    def test_one_run_at_a_time(self):
+        # --ensure's check-then-start must not interleave with a --stop.
+        with tempfile.TemporaryDirectory() as td:
+            env = {"XDG_RUNTIME_DIR": td}
+            first = inst.held_lock(env)
+            probe = open(Path(td) / "claude-usage-tray.lock", "a")
+            with self.assertRaises(BlockingIOError):
+                inst.fcntl.flock(probe, inst.fcntl.LOCK_EX | inst.fcntl.LOCK_NB)
+            first.close()
+            inst.fcntl.flock(probe, inst.fcntl.LOCK_EX | inst.fcntl.LOCK_NB)   # free once released
+            probe.close()
+
+    def run_main(self, argv, app, logon, running=False):
+        """main() with every Windows call stubbed; returns the PowerShell
+        scripts it ran (the start, if any, is start_snippet's text)."""
+        ran = []
+
+        def ps(script):
+            ran.append(script)
+            out = ("pid=7\n" if running else "") + f"shortcut=1\nlogon={logon}\n"
+            return out if "logon=" in script else ""
+        saved = (inst.windows_folders, inst.to_wsl, inst.run_powershell)
+        env = {"WSL_DISTRO_NAME": "Ubuntu", "XDG_RUNTIME_DIR": str(app.parent)}
+        try:
+            inst.windows_folders = lambda: (r"C:\L", r"C:\S")
+            inst.to_wsl = lambda p: app.parent   # main() appends APP_DIR
+            inst.run_powershell = ps
+            with unittest.mock.patch.dict(os.environ, env), \
+                 unittest.mock.patch.object(inst.shutil, "which", lambda n: "/x/" + n), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                inst.main(argv)
+        finally:
+            inst.windows_folders, inst.to_wsl, inst.run_powershell = saved
+        return ran
+
+    def test_main_ensure_recovers_past_an_expired_stop(self):
+        # Review round 2: a re-read of the marker before starting once turned
+        # this case into "stopped on purpose" on every tick.
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td) / "ClaudeUsage"; app.mkdir()
+            (app / "ClaudeUsageTray.ps1").write_text("")
+            inst.mark_stopped(app, True)
+            os.utime(app / inst.STOPPED, (self.LOGON - 3600, self.LOGON - 3600))
+            ran = self.run_main(["--ensure"], app, self.LOGON)
+            self.assertTrue(any("conhost.exe" in r for r in ran))
+            self.assertIn("started it from WSL", (app / "tray.log").read_text())
+
+    def test_main_ensure_keeps_a_stop_from_this_logon(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td) / "ClaudeUsage"; app.mkdir()
+            (app / "ClaudeUsageTray.ps1").write_text("")
+            inst.mark_stopped(app, True)
+            ran = self.run_main(["--ensure"], app, int(time.time()) - 3600)
+            self.assertFalse(any("conhost.exe" in r for r in ran))
+
+    def test_main_stop_leaves_the_marker(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td) / "ClaudeUsage"; app.mkdir()
+            self.run_main(["--stop"], app, self.LOGON, running=True)
+            self.assertTrue((app / inst.STOPPED).exists())
 
     def test_mark_stopped_round_trip(self):
         with tempfile.TemporaryDirectory() as td:
