@@ -11,7 +11,8 @@ Two halves:
   powershell.exe — i.e. WSL with interop — and is SKIPPED elsewhere (the sway
   desktop), which unittest reports as a skip, not a pass.
 
-Nothing here starts the tray, touches the Startup folder or %LOCALAPPDATA%.
+Nothing here starts the tray, touches the Startup folder, %LOCALAPPDATA% or
+systemctl.
 """
 import contextlib
 import importlib.util
@@ -23,6 +24,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import unittest.mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -170,6 +172,19 @@ class PowerShellQuotingTest(unittest.TestCase):
             self.assertIn("  line 8", out)
             self.assertNotIn("line 3", out)
 
+    def test_status_report_shows_watchdog_and_a_chosen_stop(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td)
+            (app / "config.json").write_text(json.dumps(
+                inst.build_config("Ubuntu", "p", inst.COLLECTOR, 60, "nord", {})))
+            self.assertNotIn("watchdog", inst.status_report("", app))
+            inst.mark_stopped(app, True)
+            out = inst.status_report("", app, "active")
+            self.assertIn(f"watchdog: {inst.UNIT}.timer active", out)
+            self.assertIn("stopped on purpose at", out)
+            inst.mark_stopped(app, False)
+            self.assertNotIn("stopped on purpose", inst.status_report("", app, "active"))
+
     def test_modes_are_exclusive(self):
         with self.assertRaises(SystemExit):
             with contextlib.redirect_stderr(io.StringIO()):
@@ -177,6 +192,148 @@ class PowerShellQuotingTest(unittest.TestCase):
 
     def test_snapshot_schema_matches_the_tray(self):
         self.assertIn(f"$SnapshotSchema = {cu.SNAPSHOT_SCHEMA} ", inst.TRAY_PS1.read_text())
+
+
+class WatchdogTest(unittest.TestCase):
+    """install.py --ensure, run by a WSL systemd timer: the Startup folder is the
+    tray's only logon trigger, and on 2026-12-02 Windows skipped it — the tray
+    stayed down a week with nothing to bring it back (PLAYBOOK §9.31)."""
+
+    LOGON = 1_764_667_098
+    RUNNING = "pid=42\nshortcut=1\nlogon=1764667098\n"
+    DOWN = "shortcut=1\nlogon=1764667098\n"
+
+    def test_starts_an_installed_tray_that_is_down(self):
+        self.assertEqual(inst.ensure_decision(self.DOWN, True, None), "start")
+
+    def test_leaves_a_running_tray_alone(self):
+        self.assertEqual(inst.ensure_decision(self.RUNNING, True, None), "running")
+
+    def test_never_installs(self):
+        self.assertEqual(inst.ensure_decision(self.DOWN, False, None), "not installed")
+
+    def test_a_stop_this_logon_is_respected(self):
+        self.assertEqual(inst.ensure_decision(self.DOWN, True, self.LOGON + 3600), "stopped on purpose")
+
+    def test_a_stop_before_this_logon_has_expired(self):
+        # "Exit stops it until the next logon": the very case the watchdog exists
+        # for is a logon that did not start it, so an old stop must not block it.
+        self.assertEqual(inst.ensure_decision(self.DOWN, True, self.LOGON - 60), "start")
+
+    def test_unknown_logon_keeps_the_stop(self):
+        self.assertEqual(inst.ensure_decision("shortcut=1\n", True, self.LOGON - 60), "stopped on purpose")
+        self.assertEqual(inst.ensure_decision("shortcut=1\nlogon=\n", True, None), "start")
+
+    def test_a_deleted_shortcut_means_no_automatic_start(self):
+        # The README's way to stop logon starts is deleting the shortcut; the
+        # timer must not start the tray behind it.
+        self.assertEqual(inst.ensure_decision("logon=1764667098\n", True, None), "no logon shortcut")
+
+    def test_ensure_snippet_reports_this_sessions_logon(self):
+        s = inst.ensure_snippet(r"C:\L\ClaudeUsage\ClaudeUsageTray.ps1", r"C:\S\Claude Usage.lnk")
+        self.assertIn(inst.status_snippet(r"C:\L\ClaudeUsage\ClaudeUsageTray.ps1"), s)
+        self.assertIn("Get-Process sihost", s)
+        self.assertIn("$_.SessionId -eq $me", s)
+        self.assertIn('"logon=', s)
+        self.assertIn(r"Test-Path -LiteralPath 'C:\S\Claude Usage.lnk'", s)
+
+    def test_units_carry_what_the_user_manager_lacks(self):
+        units = inst.unit_files("/usr/bin/python3", "/r/windows/claude-usage/install.py", "Ubuntu",
+                                "/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0/powershell.exe")
+        svc, tmr = units[f"{inst.UNIT}.service"], units[f"{inst.UNIT}.timer"]
+        self.assertIn('Environment="WSL_DISTRO_NAME=Ubuntu"', svc)
+        self.assertIn('Environment="PATH=/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:', svc)
+        self.assertIn('ExecStart="/usr/bin/python3" "/r/windows/claude-usage/install.py" --ensure', svc)
+        self.assertIn("Type=oneshot", svc)
+        self.assertIn(f"OnUnitActiveSec={inst.ENSURE_EVERY}", tmr)
+        self.assertIn("WantedBy=timers.target", tmr)
+        self.assertNotIn("Persistent", tmr)   # a missed run is not worth catching up
+
+    def test_marker_name_matches_the_tray(self):
+        text = inst.TRAY_PS1.read_text()
+        self.assertIn(f"Join-Path $StateDir '{inst.STOPPED}'", text)
+        self.assertIn(inst.STOPPED, inst.OWNED)
+        # Exit writes it; startup clears it, after the mutex (a second copy
+        # that exits at once must not clear a running tray's state — harmless,
+        # but the order is the intent).
+        self.assertIn("Set-Content -LiteralPath $StoppedPath", text)
+        self.assertLess(text.index("$mutex.WaitOne(0)"), text.index("Remove-Item -LiteralPath $StoppedPath"))
+
+    def test_stopped_at_treats_a_vanished_marker_as_absent(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertIsNone(inst.stopped_at(Path(td)))
+            inst.mark_stopped(Path(td), True)
+            self.assertIsInstance(inst.stopped_at(Path(td)), float)
+
+    def test_one_run_at_a_time(self):
+        # --ensure's check-then-start must not interleave with a --stop.
+        with tempfile.TemporaryDirectory() as td:
+            env = {"XDG_RUNTIME_DIR": td}
+            first = inst.held_lock(env)
+            probe = open(Path(td) / "claude-usage-tray.lock", "a")
+            with self.assertRaises(BlockingIOError):
+                inst.fcntl.flock(probe, inst.fcntl.LOCK_EX | inst.fcntl.LOCK_NB)
+            first.close()
+            inst.fcntl.flock(probe, inst.fcntl.LOCK_EX | inst.fcntl.LOCK_NB)   # free once released
+            probe.close()
+
+    def run_main(self, argv, app, logon, running=False):
+        """main() with every Windows call stubbed; returns the PowerShell
+        scripts it ran (the start, if any, is start_snippet's text)."""
+        ran = []
+
+        def ps(script):
+            ran.append(script)
+            out = ("pid=7\n" if running else "") + f"shortcut=1\nlogon={logon}\n"
+            return out if "logon=" in script else ""
+        saved = (inst.windows_folders, inst.to_wsl, inst.run_powershell)
+        env = {"WSL_DISTRO_NAME": "Ubuntu", "XDG_RUNTIME_DIR": str(app.parent)}
+        try:
+            inst.windows_folders = lambda: (r"C:\L", r"C:\S")
+            inst.to_wsl = lambda p: app.parent   # main() appends APP_DIR
+            inst.run_powershell = ps
+            with unittest.mock.patch.dict(os.environ, env), \
+                 unittest.mock.patch.object(inst.shutil, "which", lambda n: "/x/" + n), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                inst.main(argv)
+        finally:
+            inst.windows_folders, inst.to_wsl, inst.run_powershell = saved
+        return ran
+
+    def test_main_ensure_recovers_past_an_expired_stop(self):
+        # Review round 2: a re-read of the marker before starting once turned
+        # this case into "stopped on purpose" on every tick.
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td) / "ClaudeUsage"; app.mkdir()
+            (app / "ClaudeUsageTray.ps1").write_text("")
+            inst.mark_stopped(app, True)
+            os.utime(app / inst.STOPPED, (self.LOGON - 3600, self.LOGON - 3600))
+            ran = self.run_main(["--ensure"], app, self.LOGON)
+            self.assertTrue(any("conhost.exe" in r for r in ran))
+            self.assertIn("started it from WSL", (app / "tray.log").read_text())
+
+    def test_main_ensure_keeps_a_stop_from_this_logon(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td) / "ClaudeUsage"; app.mkdir()
+            (app / "ClaudeUsageTray.ps1").write_text("")
+            inst.mark_stopped(app, True)
+            ran = self.run_main(["--ensure"], app, int(time.time()) - 3600)
+            self.assertFalse(any("conhost.exe" in r for r in ran))
+
+    def test_main_stop_leaves_the_marker(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td) / "ClaudeUsage"; app.mkdir()
+            self.run_main(["--stop"], app, self.LOGON, running=True)
+            self.assertTrue((app / inst.STOPPED).exists())
+
+    def test_mark_stopped_round_trip(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td)
+            inst.mark_stopped(app, False)            # absent: no error
+            inst.mark_stopped(app, True)
+            self.assertTrue((app / inst.STOPPED).exists())
+            inst.mark_stopped(app, False)
+            self.assertFalse((app / inst.STOPPED).exists())
 
 
 @unittest.skipUnless(shutil.which("powershell.exe") and shutil.which("wslpath"),

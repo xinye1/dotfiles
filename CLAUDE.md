@@ -81,7 +81,9 @@ triggers, not the full story: read the named section before working in its area.
   `claude_usage.py`, reached through `wsl.exe … --json`; change behaviour there, not in the `.ps1`.
   It is Windows PowerShell 5.1 (no Python on the host). Its timer must never boot WSL. **Never add a
   hidden-launch trick** (compiled launcher, VBScript, `conhost --headless`): Defender flagged the
-  first as malware on this managed machine. `windows/` is not a stow package (§9.31); its
+  first as malware on this managed machine. A WSL systemd timer (`install.py --ensure`) restarts the tray when
+  Windows skips the Startup folder; a *chosen* stop is a `stopped` marker it honours for the current
+  logon only. `windows/` is not a stow package (§9.31); its
   operational commands live in `windows/claude-usage/README.md` — keep that in step with
   `install.py`'s flags.
 - **`lock.sh` must never touch the network**, at any cost: a lock that waits on a socket is a lock
