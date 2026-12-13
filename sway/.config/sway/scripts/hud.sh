@@ -1,15 +1,16 @@
 #!/bin/sh
-# hud.sh — change the volume, then show the new level on the HUD overlay,
-# scripts/hud_osd.py (PLAYBOOK §9.34).
+# hud.sh — change the volume or the screen brightness, then show the new
+# level on the HUD overlay, scripts/hud_osd.py (PLAYBOOK §9.34).
 #
 #   hud.sh volume up|down|mute
+#   hud.sh brightness up|down
 #
 # hud_osd.py owns the FIFO: it creates it at start, opened read-write, and
 # removes it when it cannot draw. This side only writes, under two rules:
 #
 #  1. A writer opening a FIFO with no reader blocks forever. If the overlay
 #     has died, every key press would leave a hung process behind, so the
-#     write runs under `timeout`. The HUD is decoration: the volume change has
+#     write runs under `timeout`. The HUD is decoration: the change itself has
 #     already happened before it, and nothing here may stop or delay that.
 #  2. Write only to an existing FIFO (`-p`). `>` on a missing path creates a
 #     regular file, which then shadows the FIFO until the overlay restarts.
@@ -44,7 +45,26 @@ volume() {
     fi
 }
 
+brightness() {
+    case $1 in
+        up)   brightnessctl -c backlight set +5% ;;
+        down) brightnessctl -c backlight set 5%- ;;
+        *)    echo "usage: hud.sh brightness up|down" >&2; exit 2 ;;
+    esac
+    # -m prints `device,class,current,percent%,max` for the first backlight;
+    # the fourth field is the level. Anything that is not a plain number
+    # (no backlight, an unexpected format) shows nothing.
+    row=$(brightnessctl -c backlight -m 2>/dev/null)
+    row=${row#*,}; row=${row#*,}; row=${row#*,}
+    pct=${row%%,*}; pct=${pct%\%}
+    case $pct in
+        '' | *[!0-9]*) return 0 ;;
+    esac
+    show "$pct brightness"
+}
+
 case $1 in
-    volume) volume "$2" ;;
-    *)      echo "usage: hud.sh volume up|down|mute" >&2; exit 2 ;;
+    volume)     volume "$2" ;;
+    brightness) brightness "$2" ;;
+    *)          echo "usage: hud.sh volume up|down|mute | brightness up|down" >&2; exit 2 ;;
 esac

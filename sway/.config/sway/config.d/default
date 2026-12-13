@@ -280,9 +280,9 @@ set $powermenu ~/.config/sway/scripts/menu.py --group System
         XF86AudioNext exec playerctl next
         XF86AudioPrev exec playerctl previous
 
-        # Backlight
-        XF86MonBrightnessUp exec brightnessctl -c backlight set +5%
-        XF86MonBrightnessDown exec brightnessctl -c backlight set 5%-
+        # Backlight. Same HUD as the volume keys (PLAYBOOK §9.34).
+        XF86MonBrightnessUp exec ~/.config/sway/scripts/hud.sh brightness up
+        XF86MonBrightnessDown exec ~/.config/sway/scripts/hud.sh brightness down
     }
 
 #

@@ -1,10 +1,11 @@
 #!/usr/bin/python3
 """hud_osd.py — the volume HUD's overlay (PLAYBOOK §9.34).
 
-A translucent bar, lower centre, shown for a moment after each volume key,
-with the level as a number in the middle. It reads `<level>` or
-`<level> muted` lines from $XDG_RUNTIME_DIR/hud.fifo, which `hud.sh volume`
-writes after pamixer has changed the volume.
+A translucent bar, lower centre, shown for a moment after each volume or
+brightness key, with an icon and the level as a number in the middle. It reads
+`<level>`, `<level> muted` or `<level> brightness` lines from
+$XDG_RUNTIME_DIR/hud.fifo, which `hud.sh` writes after pamixer or
+brightnessctl has made the change.
 
 The number inverts against the bar: over the filled part it is drawn in `bg`,
 over the empty part in `fg`, split exactly at the fill edge. So at every level
@@ -37,6 +38,15 @@ FONT = "JetBrainsMono Nerd Font"
 # Every key the drawing uses. tests/hud_test.py asserts each one is in
 # theme.gen.env.tmpl, so a renamed role fails there, not as a dead HUD.
 ROLES = ("BG", "FG", "DIM", "MUTED", "CRITICAL")
+# The icons waybar's pulseaudio and backlight modules show
+# (waybar/.config/waybar/config), so the HUD and the bar agree. Nerd Font
+# Material Design codepoints; each list steps through the levels in order.
+ICONS = {
+    "volume": ("\U000f057f", "\U000f0580", "\U000f057e"),
+    "muted": ("\U000f075f",),
+    "brightness": ("\U000f0130", "\U000f0a9e", "\U000f0a9f", "\U000f0aa0", "\U000f0aa1",
+                   "\U000f0aa2", "\U000f0aa3", "\U000f0aa4", "\U000f0aa5"),
+}
 
 
 def fifo_path(env=os.environ):
@@ -45,13 +55,20 @@ def fifo_path(env=os.environ):
 
 
 def parse_line(line):
-    """`42` -> (42, False); `42 muted` -> (42, True); anything else -> None."""
+    """`42` -> (42, "volume"); `42 muted` -> (42, "muted");
+    `42 brightness` -> (42, "brightness"); anything else -> None."""
     words = line.split()
     if not words or not words[0].isdigit() or len(words) > 2:
         return None
-    if len(words) == 2 and words[1] != "muted":
+    kind = words[1] if len(words) == 2 else "volume"
+    if kind not in ICONS or kind == "volume" and len(words) == 2:
         return None
-    return min(int(words[0]), 100), len(words) == 2
+    return min(int(words[0]), 100), kind
+
+
+def icon(level, kind):
+    icons = ICONS[kind]
+    return icons[min(len(icons) - 1, level * len(icons) // 100)]
 
 
 def parse_env(text):
@@ -86,9 +103,10 @@ def rounded(cr, x, y, w, h, r):
     cr.close_path()
 
 
-def draw(cr, level, muted, colours, w=WIDTH, h=HEIGHT):
+def draw(cr, level, kind, colours, w=WIDTH, h=HEIGHT):
     """Paint the HUD on a cairo context of size w x h."""
     import cairo
+    muted = kind == "muted"
     bg, fg = colours["BG"], colours["FG"]
     fill = colours["DIM"] if muted else fg
     edge = colours["CRITICAL"] if muted else colours["MUTED"]
@@ -114,7 +132,7 @@ def draw(cr, level, muted, colours, w=WIDTH, h=HEIGHT):
     cr.set_source_rgb(*fill)
     cr.fill()
 
-    text = f"{level}%"
+    text = f"{icon(level, kind)} {level}%"
     cr.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
     cr.set_font_size(inner_h * 0.8)
     ext = cr.text_extents(text)
@@ -174,8 +192,8 @@ def headless(path):
     make_fifo(path)
     fd = open_fifo(path)
 
-    def show(level, muted):
-        print(level, "muted" if muted else "", flush=True)
+    def show(level, kind):
+        print(level, kind, flush=True)
 
     GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, fd, GLib.IOCondition.IN, Reader(fd, show))
     GLib.MainLoop().run()
@@ -208,9 +226,9 @@ def overlay(path, colours):
         win.set_visual(visual)
     win.set_size_request(WIDTH, HEIGHT)
 
-    state = {"level": 0, "muted": False, "timer": 0}
+    state = {"level": 0, "kind": "volume", "timer": 0}
     area = Gtk.DrawingArea()
-    area.connect("draw", lambda _w, cr: draw(cr, state["level"], state["muted"], colours,
+    area.connect("draw", lambda _w, cr: draw(cr, state["level"], state["kind"], colours,
                                              _w.get_allocated_width(), _w.get_allocated_height()))
     win.add(area)
     # Clicks pass through to the window underneath: an empty input region.
@@ -221,8 +239,8 @@ def overlay(path, colours):
         win.hide()
         return False
 
-    def show(level, muted):
-        state["level"], state["muted"] = level, muted
+    def show(level, kind):
+        state["level"], state["kind"] = level, kind
         win.show_all()
         area.queue_draw()
         if state["timer"]:

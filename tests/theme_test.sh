@@ -271,9 +271,10 @@ quiet_suite lone_border_test.py
 # assertion is the bug it fixes -- grim must run before any picker.
 quiet_suite capture_test.py
 
-# The volume HUD (hud.sh, hud_osd.py; PLAYBOOK §9.34): pamixer is a stub, the
-# overlay runs headless or draws offscreen, and the FIFO is throwaway, so the
-# volume never changes and no bar appears. A failure aborts.
+# The volume and brightness HUD (hud.sh, hud_osd.py; PLAYBOOK §9.34): pamixer
+# and brightnessctl are stubs, the overlay runs headless or draws offscreen,
+# and the FIFO is throwaway, so nothing changes and no bar appears. A failure
+# aborts.
 quiet_suite hud_test.py
 
 # crash-diagnose (PLAYBOOK §9.33): every tool is a stub on a PATH holding only

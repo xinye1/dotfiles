@@ -1,9 +1,10 @@
 """Tests for the volume HUD (PLAYBOOK §9.34): sway/.config/sway/scripts/hud.sh,
-the writer the volume keys run, and hud_osd.py, the overlay that reads it.
+the writer the volume and brightness keys run, and hud_osd.py, the overlay that
+reads it.
 
-hud.sh runs with pamixer as a logging stub on a PATH holding only the stub
-directory plus links to the few coreutils it needs, so the real volume never
-changes. hud_osd.py runs `--headless` (no window) or has its drawing called on
+hud.sh runs with pamixer and brightnessctl as logging stubs on a PATH holding
+only the stub directory plus links to the few coreutils it needs, so the real
+volume and brightness never change. hud_osd.py runs `--headless` (no window) or has its drawing called on
 an offscreen cairo surface, so no overlay appears. XDG_RUNTIME_DIR and HOME are
 throwaway, so the live FIFO and palette are never touched.
 
@@ -66,6 +67,18 @@ def load_osd():
     return mod
 
 
+BRIGHTNESSCTL = r'''#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["STUB_LOG"], "a") as log:
+    log.write(json.dumps({"name": "brightnessctl", "argv": sys.argv[1:]}) + "\n")
+if "-m" in sys.argv:
+    row = os.environ.get("STUB_BRIGHT_ROW", "intel_backlight,backlight,72000,60%,120000")
+    if row == "none":              # no backlight device: brightnessctl prints nothing
+        sys.exit(1)
+    print(row)
+'''
+
+
 class Sandbox(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="hud_test."))
@@ -83,9 +96,10 @@ class Sandbox(unittest.TestCase):
         # The resolved interpreter, not `which python3`: that can be a version
         # manager's shim, which refuses to run under another name.
         (self.bin / "python3").symlink_to(Path(sys.executable).resolve())
-        stub = self.bin / "pamixer"
-        stub.write_text(PAMIXER.replace("#!/usr/bin/env python3", f"#!{self.bin / 'python3'}", 1))
-        stub.chmod(0o755)
+        for name, body in (("pamixer", PAMIXER), ("brightnessctl", BRIGHTNESSCTL)):
+            stub = self.bin / name
+            stub.write_text(body.replace("#!/usr/bin/env python3", f"#!{self.bin / 'python3'}", 1))
+            stub.chmod(0o755)
         self.fifo = self.run_dir / "hud.fifo"
         self.procs, self.fds = [], []
 
@@ -109,9 +123,12 @@ class Sandbox(unittest.TestCase):
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                               stderr=subprocess.PIPE, text=True)
 
-    def pamixer_calls(self):
+    def calls(self, name):
         rows = [json.loads(l) for l in self.log.read_text().splitlines() if l]
-        return [r["argv"] for r in rows if r["name"] == "pamixer"]
+        return [r["argv"] for r in rows if r["name"] == name]
+
+    def pamixer_calls(self):
+        return self.calls("pamixer")
 
 
 class Writer(Sandbox):
@@ -171,10 +188,32 @@ class Writer(Sandbox):
         with self.assertRaises(BlockingIOError):
             os.read(fd, 4096)
 
+    def test_brightness_level_is_written(self):
+        fd = self.reader()
+        self.hud("brightness", "up")
+        self.assertEqual(self.read(fd), "60 brightness\n")
+
+    def test_brightnessctl_arguments(self):
+        for key, change in (("up", ["-c", "backlight", "set", "+5%"]),
+                            ("down", ["-c", "backlight", "set", "5%-"])):
+            self.log.write_text("")
+            self.assertEqual(self.hud("brightness", key).returncode, 0)
+            self.assertEqual(self.calls("brightnessctl"),
+                             [change, ["-c", "backlight", "-m"]], key)
+
+    def test_no_backlight_or_odd_output_writes_nothing(self):
+        fd = self.reader()
+        for row in ("none", "garbage", "a,b,c,x%,d"):
+            self.assertEqual(self.hud("brightness", "up", STUB_BRIGHT_ROW=row).returncode, 0, row)
+        with self.assertRaises(BlockingIOError):
+            os.read(fd, 4096)
+
     def test_unknown_argument_changes_nothing(self):
-        for args in (("volume", "louder"), ("volume",), ("serve",), ()):
+        for args in (("volume", "louder"), ("volume",), ("brightness", "mute"),
+                     ("brightness",), ("serve",), ()):
             self.assertEqual(self.hud(*args).returncode, 2, args)
         self.assertEqual(self.pamixer_calls(), [])
+        self.assertEqual(self.calls("brightnessctl"), [])
 
 
 class Daemon(Sandbox):
@@ -197,8 +236,9 @@ class Daemon(Sandbox):
         for level, muted in (("10", "false"), ("20", "false"), ("30", "true")):
             self.assertEqual(self.hud("volume", "up", STUB_LEVEL=level,
                                       STUB_MUTED=muted).returncode, 0)
-        lines = [p.stdout.readline().strip() for _ in range(3)]
-        self.assertEqual(lines, ["10", "20", "30 muted"])
+        self.assertEqual(self.hud("brightness", "down").returncode, 0)
+        lines = [p.stdout.readline().strip() for _ in range(4)]
+        self.assertEqual(lines, ["10 volume", "20 volume", "30 muted", "60 brightness"])
         self.assertIsNone(p.poll(), "overlay exited after a writer closed")
 
     def test_idle_after_a_writer_closes(self):
@@ -246,11 +286,25 @@ class Parsing(unittest.TestCase):
 
     def test_parse_line(self):
         p = self.osd.parse_line
-        self.assertEqual(p("42"), (42, False))
-        self.assertEqual(p("42 muted"), (42, True))
-        self.assertEqual(p("150"), (100, False))
-        for bad in ("", "x", "-3", "42 loud", "42 muted extra", "4.5"):
+        self.assertEqual(p("42"), (42, "volume"))
+        self.assertEqual(p("42 muted"), (42, "muted"))
+        self.assertEqual(p("42 brightness"), (42, "brightness"))
+        self.assertEqual(p("150"), (100, "volume"))
+        for bad in ("", "x", "-3", "42 loud", "42 volume", "42 muted extra", "4.5"):
             self.assertIsNone(p(bad), bad)
+
+    def test_icons_step_through_the_levels_like_waybar(self):
+        icon, icons = self.osd.icon, self.osd.ICONS
+        for kind, seq in icons.items():
+            self.assertEqual(icon(0, kind), seq[0], kind)
+            self.assertEqual(icon(100, kind), seq[-1], kind)
+            seen = [icon(level, kind) for level in range(101)]
+            self.assertEqual(sorted(set(seen), key=seen.index), list(seq), kind)
+        # The same glyphs waybar shows, so the bar and the HUD agree.
+        waybar = (REPO / "waybar/.config/waybar/config").read_text()
+        for seq in icons.values():
+            for glyph in seq:
+                self.assertIn(glyph, waybar, f"U+{ord(glyph):X} is not one of waybar's icons")
 
     def test_every_role_the_overlay_draws_with_is_rendered(self):
         keys = set(re.findall(r"^([A-Z_]+)=\{\{", TEMPLATE.read_text(), re.M))
@@ -267,10 +321,10 @@ class Drawing(unittest.TestCase):
         self.osd = load_osd()
         self.colours = self.osd.parse_env(THEME_ENV)
 
-    def render(self, level, muted=False):
+    def render(self, level, kind="volume"):
         osd, cairo = self.osd, self.cairo
         surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, osd.WIDTH, osd.HEIGHT)
-        osd.draw(cairo.Context(surf), level, muted, self.colours)
+        osd.draw(cairo.Context(surf), level, kind, self.colours)
         surf.flush()
         data, stride = bytes(surf.get_data()), surf.get_stride()
 
@@ -308,8 +362,14 @@ class Drawing(unittest.TestCase):
         self.assertGreater(self.count(px, "BG", left), 3, "left half of the number invisible")
         self.assertGreater(self.count(px, "FG", right), 3, "right half of the number invisible")
 
+    def test_brightness_number_inverts_too(self):
+        px = self.render(100, kind="brightness")
+        self.assertGreater(self.count(px, "BG", self.middle()), 20)
+        px = self.render(0, kind="brightness")
+        self.assertGreater(self.count(px, "FG", self.middle()), 20)
+
     def test_muted_fill_is_dim_and_number_still_inverts(self):
-        px = self.render(100, muted=True)
+        px = self.render(100, kind="muted")
         self.assertGreater(self.count(px, "DIM", range(10, 40)), 20)
         self.assertGreater(self.count(px, "BG", self.middle()), 20)
 
