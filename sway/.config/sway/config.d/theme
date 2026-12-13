@@ -131,7 +131,9 @@ for_window [shell="x_wayland"] title_format "%class - %title"
 # faintest Nord value that still reads against nord0.
 #
 # To make inactive borders fainter still, step it down to #434C5E (nord2);
-# to make the active one louder, #8FBCBB (nord7) or #ECEFF4 (nord6).
+# to make the active one louder, change `frame` in palettes.toml, not the
+# client.focused line below: lone_border.py rewrites that line at runtime
+# from FRAME and MUTED in theme.gen.env.
 #
 # class                 border     bground    text       indicator   child_border
 client.focused          $frame     $bg        $fg_bright $indicator  $frame
