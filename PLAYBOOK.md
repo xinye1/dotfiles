@@ -165,13 +165,13 @@ isolation.
 | `bg` | window bg, waybar bg, terminal bg, swaylock indicator inside |
 | `surface` | mako body, popovers, cards, fuzzel-adjacent chrome |
 | `sel` | fuzzel selection, terminal selection bg |
-| `muted` | unfocused border, focused border of a lone window, placeholders, calendar weeks — **structure, not prose** |
+| `muted` | every border but the focused one (unfocused, focused-inactive, a lone window's), placeholders, calendar weeks — **structure, not prose** |
 | `dim` | secondary *text* that still has to be read: tooltip subtitles, reset countdowns, chart labels, footers (§9.28) |
 | `fg` | body text everywhere |
 | `fg_bright` | focused window title, active text |
 | **`accent`** | waybar focused workspace, fuzzel border |
 | `frame` | sway focused border when the workspace holds several windows — the calm sibling of `accent` (§9.8) |
-| `accent2` | focused-inactive border, calendar weekdays, waybar mode |
+| `accent2` | calendar weekdays, waybar mode |
 | `indicator` | sway split indicator — where the next window will open |
 | **`critical`** | urgent window, critical CPU/battery, destructive actions |
 | `warning` | warning states, "today" in the calendar, keep-awake on |
@@ -776,8 +776,9 @@ workspace it drops to `muted`, since it only has to separate itself from the bar
 colour on window count, so `scripts/lone_border.py` subscribes to window and workspace events and
 swaps `client.focused` at runtime (`tests/lone_border_test.py`, fake socket only). It reads its
 colours from `theme.gen.env` at start; a palette switch reloads sway, which restarts it.
-`client.focused` is global but only the focused window wears it, so a lone window on a *second*
-output still shows `focused_inactive` (`accent2`). Tabbed or stacked siblings count as several
+Every window that is not focused is `muted`, `focused_inactive` included (it was `accent2`, an
+orange second frame in a nested split under gruvbox), so a lone window on a *second* output is
+grey too. Tabbed or stacked siblings count as several
 windows. If `theme` skips the reload because the sway config is invalid, the script keeps the old
 palette's colours until the next reload. The script names itself `lone_border.py` with prctl:
 under `env python3` its name was `python3`, the `pkill -x` missed it, and every reload leaked

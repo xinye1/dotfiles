@@ -113,10 +113,14 @@ for_window [shell="x_wayland"] title_format "%class - %title"
 # So to change what you see, change columns 1 and 5 together. The others are
 # left in place because sway's syntax requires all five.
 #
-# The brightness ladder, faint -> bright:
-#   unfocused         $muted    (nord3  #4C566A for Nord)   present but quiet
-#   focused_inactive  $accent2  (nord10 #5E81AC for Nord)   focused on another output/container
+# Two steps only, faint -> bright:
+#   unfocused         $muted    (nord3  #4C566A for Nord)   every window you are not in
+#   focused_inactive  $muted    the same grey               last-focused in another output/container
 #   focused           $frame    (nord9  #81A1C1 for Nord)   the one you're typing into
+#
+# focused_inactive was $accent2 (orange under gruvbox). It painted a second,
+# coloured frame in a nested split, which competed with the real focus. One
+# grey for every window that is not focused leaves $frame the only colour.
 #
 # $frame, not $accent: at 1 px a calm colour is still the brightest edge on
 # screen, and $accent is kept for things that should pop (waybar, fuzzel).
@@ -137,7 +141,7 @@ for_window [shell="x_wayland"] title_format "%class - %title"
 #
 # class                 border     bground    text       indicator   child_border
 client.focused          $frame     $bg        $fg_bright $indicator  $frame
-client.focused_inactive $accent2   $bg        $fg        $accent2    $accent2
+client.focused_inactive $muted     $bg        $fg        $muted      $muted
 client.unfocused        $muted     $bg        $muted     $muted      $muted
 client.urgent           $critical  $critical  $fg_bright $critical   $critical
 client.placeholder      $muted     $bg        $fg        $muted      $muted
