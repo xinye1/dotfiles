@@ -69,6 +69,12 @@ exec_always sh -c 'pkill -x waybar_run.sh; pkill -x waybar; exec ~/.config/sway/
 # Desktop notifications
 exec mako
 
+# The volume HUD's overlay (scripts/hud_osd.py, PLAYBOOK §9.34). exec_always,
+# not exec: a theme switch reloads sway, and this restart is what makes the
+# overlay read the new colours. Same pkill-then-exec shape and the same
+# mandatory `sh -c` wrapper as above.
+exec_always sh -c 'pkill -x hud_osd.py; exec ~/.config/sway/scripts/hud_osd.py'
+
 # No terminal daemon is started here any more.
 #
 # This used to be `exec_always --no-startup-id foot --server`, prewarming the

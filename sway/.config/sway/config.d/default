@@ -269,19 +269,20 @@ set $powermenu ~/.config/sway/scripts/menu.py --group System
 # Media Keys
 #
     bindsym {
-        # Volume
-        XF86AudioRaiseVolume exec pamixer -ui 2
-        XF86AudioLowerVolume exec pamixer -ud 2
-        XF86AudioMute exec pamixer --toggle-mute
+        # Volume. hud.sh runs pamixer, then shows the new level on the
+        # translucent HUD overlay (PLAYBOOK §9.34).
+        XF86AudioRaiseVolume exec ~/.config/sway/scripts/hud.sh volume up
+        XF86AudioLowerVolume exec ~/.config/sway/scripts/hud.sh volume down
+        XF86AudioMute exec ~/.config/sway/scripts/hud.sh volume mute
 
         # Player
         XF86AudioPlay exec playerctl play-pause
         XF86AudioNext exec playerctl next
         XF86AudioPrev exec playerctl previous
 
-        # Backlight
-        XF86MonBrightnessUp exec brightnessctl -c backlight set +5%
-        XF86MonBrightnessDown exec brightnessctl -c backlight set 5%-
+        # Backlight. Same HUD as the volume keys (PLAYBOOK §9.34).
+        XF86MonBrightnessUp exec ~/.config/sway/scripts/hud.sh brightness up
+        XF86MonBrightnessDown exec ~/.config/sway/scripts/hud.sh brightness down
     }
 
 #

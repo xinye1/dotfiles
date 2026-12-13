@@ -25,6 +25,8 @@ polkit-gnome
 poppler
 power-profiles-daemon
 python
+python-cairo
+python-gobject
 python-yaml
 ripgrep
 satty

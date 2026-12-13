@@ -143,6 +143,7 @@ python3 tests/herdr_test.py   # stubs only; also run by theme_test.sh
 python3 tests/keyhint_test.py # sway config parser; also run by theme_test.sh
 python3 tests/menu_test.py    # the Super+Space palette; also run by theme_test.sh
 python3 tests/capture_test.py # focus-safe capture; also run by theme_test.sh
+python3 tests/hud_test.py     # volume/brightness HUD (hud.sh → hud_osd.py); stubs + offscreen cairo; also run by theme_test.sh
 python3 tests/lone_border_test.py # lone-window border fade; fake sway socket; also run by theme_test.sh
 python3 tests/crash_test.py   # crash → Claude diagnosis; stubs only; also run by theme_test.sh
 python3 tests/claude_tray_test.py # Windows tray; PowerShell half skips without WSL interop
@@ -196,6 +197,12 @@ Point `MENU_BIN` at a copy to check the assertions can still fail (PLAYBOOK §7)
 PATH holding **only** the stub directory (with `/usr/bin` on it, the installed satty answered the
 "not installed" tests). The stubs log call order; the first assertion is the bug the tool exists
 for: grim before any picker. `CAPTURE_BIN` points it at a copy for mutation checks (§9.32).
+
+**Run `tests/hud_test.py` after any edit to `sway/.config/sway/scripts/hud.sh` or `hud_osd.py`.**
+pamixer and brightnessctl are logging stubs on a PATH holding only the stub directory and a few coreutils, the
+overlay runs `--headless` or draws on an offscreen cairo surface, and `HOME`/`XDG_RUNTIME_DIR` are
+throwaway, so the volume and brightness never change and no bar appears. Every FIFO rule and the number's
+contrast were checked by mutation. `HUD_BIN`/`HUD_OSD_BIN` point it at copies (§9.34).
 
 **Run `tests/crash_test.py` after any edit to `bin/.local/bin/crash-diagnose` or
 `crash-watch.service`.** Every tool it runs (journalctl, coredumpctl, notify-send, herdr, kitty,

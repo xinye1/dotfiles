@@ -287,6 +287,7 @@ retired on 2026-09-28, `$EDITOR` is `nvim`, and plain vim is kept for root and r
 | `ttf-jetbrains-mono-nerd` | repo | **The patched Nerd Font.** See §9.4 — the base install has only `ttf-nerd-fonts-symbols`, a symbols-only fallback |
 | `google-chrome` | **AUR** | **The browser.** `$mod+o` and `$BROWSER`, and the default handler for `http`/`https`/`text/html` — §8 sets that, it is not stowed. The package ships `/usr/bin/google-chrome-stable` **only**: no bare `google-chrome`, and `Google-chrome` is the X11 WM_CLASS (`application_defaults` matches on it to assign workspace 2), never a command. Get the name wrong and `$mod+o` fails silently |
 | `kanshi` | repo | Display hotplug profiles |
+| `python-gobject` `python-cairo` | repo | The volume and brightness HUD overlay, `hud_osd.py` (§9.34): GTK 3 and gtk-layer-shell through PyGObject, drawing through pycairo. Listed because nothing here depends on them: today they are installed only for azote and meld. Absent, `check_consumers.sh` reports it, the overlay leaves no FIFO, and the volume and brightness keys work with no bar |
 | `power-profiles-daemon` | repo | `idle.sh` switches it to `performance` on AC and `balanced` on battery (§9.26). Absent, the profile never changes and nothing else notices — the switch is never fatal |
 | `gdb` | repo | crash-diagnose's symbolised backtrace (§9.33). Installed today only as a dependency of `debugedit`, so a cleanup could orphan it, and a report then just says "no symbolised backtrace" |
 | `tmux` | repo | Terminal multiplexer. Optional to the desktop, but its status bar is themed from `palettes.toml` like everything else, so a machine without it simply renders a `colors.gen.conf` nobody reads. `git` is a soft dependency of the bar's right-hand segment — absent, the branch is blank rather than broken |
@@ -2192,6 +2193,63 @@ when it fails.
 reading `report.md`; repeat within 30 min and the toast is replaced with "2nd since …"; Super+Space
 → `Dev › Diagnose a crash…` gives the same as a click; `grep -c COREDUMP_ENVIRON
 ~/.local/state/crash-reports/*/report.md` is 0 for every report.
+
+### 9.34 The volume and brightness HUD: an overlay behind a FIFO, and the ways that shape fails
+
+The waybar volume and backlight icons show the levels, but only to an eye that leaves the
+content. So each volume or brightness key also shows a translucent bar at lower centre for 1.2 s,
+with an icon and the level as a number in the middle. `scripts/hud_osd.py` draws it: a GTK 3
+window on the layer-shell `overlay` layer, so it takes no focus, no tiling space and no clicks.
+waybar already pulls in `gtk3` and `gtk-layer-shell`; `python-gobject` and `python-cairo` are in
+`packages.txt` for it (§4.2).
+
+The keys run `scripts/hud.sh volume up|down|mute` or `scripts/hud.sh brightness up|down`. Each runs
+pamixer or brightnessctl exactly as the bindings did before, then writes a line to
+`$XDG_RUNTIME_DIR/hud.fifo`:
+
+| Line | Icon | Fill and border |
+|---|---|---|
+| `<level>` | waybar's three volume icons, stepped by level | `fg` inside `muted` |
+| `<level> muted` | waybar's muted icon | `dim` inside `critical` |
+| `<level> brightness` | waybar's nine backlight icons, stepped by level | `fg` inside `muted` |
+
+The icons are the codepoints waybar's `pulseaudio` and `backlight` modules use, so the HUD and
+the bar agree; `tests/hud_test.py` fails if one of them is not in waybar's config.
+
+The steps are the old bindings' own: volume moves 2% and unmutes (`pamixer -u -i 2` / `-u -d 2`),
+the mute key toggles, and brightness moves 5% (`brightnessctl -c backlight set +5%` / `5%-`). When
+pamixer or brightnessctl gives no plain number (no sink, no backlight device), the change still
+runs and no HUD appears. A second press within the 1.2 s restarts the timer on the same bar; it
+never stacks a second one. An unknown argument exits 2 with a usage line, in both scripts.
+`hud_osd.py --headless` runs the FIFO side with no window and prints each line it would draw:
+it is what the daemon tests drive.
+
+**The number inverts against the bar, not against the windows.** Over the filled part the digits
+(and the icon) are drawn in `bg`, over the empty part in `fg`, clipped exactly at the fill edge, so
+at 47% the "4" changes colour mid-glyph. A true difference blend against the content underneath is not
+possible: sway composites the overlay after the overlay has drawn, so those pixels never reach
+it. The 70% `bg` behind the bar is what keeps the `fg` digits readable over any content. Colours
+come from `theme.gen.env` at start, so a switch takes effect through the `exec_always` restart.
+
+The first version used `wob`, which draws a bar but no text; it was replaced the same day.
+
+`exec_always sh -c 'pkill -x hud_osd.py; exec …/hud_osd.py'` is the §9.2 shape, so `pgrep -xc
+hud_osd.py` must be 1 after a reload, like swayidle. These rules keep the FIFO from biting, and
+`tests/hud_test.py` turns red without each one (checked by mutation):
+
+| Rule | Without it |
+|---|---|
+| The overlay opens the FIFO **read-write** | Read-only, the FIFO reports a hang-up to every poll once the last writer closes. A blocking reader exits at EOF (the HUD works once per login); the non-blocking one here spins at 100% CPU while looking fine |
+| Every write runs under `timeout 1` | Opening a FIFO with no reader blocks. With the overlay dead, each key press leaves a hung `sh` behind |
+| Write only when the path **is** a FIFO (`-p`) | `>` on a missing path creates a regular file, which then shadows the FIFO until the overlay restarts |
+| The overlay retries its `mkfifo` after deleting the path again | A key press during a restart passes `-p` just before the delete, and its `>` creates a regular file before the `mkfifo`. sh cannot open without creating, so the overlay closes the race: without the retry, `mkfifo` fails and the HUD is off until the next reload |
+| An overlay that cannot draw removes the FIFO: a missing palette or package, no display, no layer shell, or any failure after the FIFO was made | Every key press waits out the 1 s timeout before it returns |
+| The number is drawn twice, clipped at the fill edge | One colour for the whole number disappears into the fill (or into the empty part) at one end of the range |
+
+The HUD is decoration: pamixer or brightnessctl has already made the change before any of this
+runs, so no HUD failure can stop a volume or brightness key. `check_consumers.sh` runs `hud_osd.py --check`, which loads GTK,
+layer shell and the palette roles and exits. Another kind of level is a case in `hud.sh`, a word
+after the level, and an entry in `ICONS` in `hud_osd.py`.
 
 ## 10. Troubleshooting
 
