@@ -125,9 +125,18 @@ def run(trees, env=ENV):
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
-    code = proc.wait(timeout=10)
-    thread.join(5)
-    server.close()
+    try:
+        code = proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        # A copy that ignores EOF would stay alive, and a stray process named
+        # lone_border.py fails check_consumers.sh's one-copy assertion.
+        code = None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        thread.join(5)
+        server.close()
     run.comm = state["comm"]
     return commands, code
 
