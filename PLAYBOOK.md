@@ -500,6 +500,7 @@ capability added on top of stock (§6.3) and the one known-incomplete fix (§6.4
 | Workspace → output | `$mod+Ctrl+Shift+{h,j,k,l}` | **Not** `$mod+Ctrl` — already bound to resize |
 | Workspace pinning | `config.d/output` | 1–5 on `eDP-1`; 6–10 prefer an external and fall back. sway ignores a disconnected output name, so it's safe undocked |
 | App placement | `config.d/application_defaults` | `assign` (not `for_window … move`) so windows don't flash on the wrong workspace first. X11 apps need `class`, Wayland apps `app_id` |
+| Sticky windows | `config.d/application_defaults` | One area for each kind, so that none hides another: action dialogs centre (focused), progress windows bottom-centre (no focus, titlebar to drag), picture-in-picture bottom-right; mako is top-right, waybar the left edge. Never `assign` an app that opens dialogs: the dialog goes to that workspace too, and its job waits unseen — a Thunar move once looked frozen this way |
 | Display hotplug | `kanshi` package | `laptop` profile verified; **docked profiles are untested templates** — only one display has ever been attached |
 
 ### 6.4 Known-incomplete: `XDG_CURRENT_DESKTOP`

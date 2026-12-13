@@ -4,15 +4,52 @@ for_window [window_role="pop-up"] floating enable
 for_window [window_role="bubble"] floating enable
 for_window [window_role="task_dialog"] floating enable
 for_window [window_role="Preferences"] floating enable
-for_window [window_type="dialog"] floating enable
 for_window [window_type="menu"] floating enable
 for_window [window_role="About"] floating enable
-for_window [title="File Operation Progress"] floating enable, border pixel 1, sticky enable, resize set width 40 ppt height 30 ppt
-for_window [title="Picture in picture"] floating enable, sticky enable
 for_window [title="waybar_htop"] floating enable, resize set width 70 ppt height 70 ppt
 for_window [title="waybar_nmtui"] floating enable
 for_window [title="Save File"] floating enable
 for_window [app_id="firefox" title="Firefox — Sharing Indicator"] kill
+
+# Sticky windows: one fixed place for each kind, so that none hides another
+#
+# A sticky floating window follows you to each workspace on its output. Each
+# kind has its own area of the screen:
+#
+#   centre         action dialogs: they wait for an answer. Sticky, so a
+#                  dialog cannot wait unseen on a different workspace.
+#   bottom-centre  progress windows. No focus and a titlebar: drag the
+#                  titlebar (or $mod+drag) to move one out of the way.
+#   bottom-right   picture-in-picture video.
+#   top-right      mako notifications (a layer surface, not a window: see
+#                  mako/.config/mako/config).
+#   left edge      waybar.
+#
+# `move position ... ppt` counts from the workspace, so the areas stay in
+# place on each output and do not go under waybar.
+#
+# Why: Thunar's "Attention" dialog once opened on workspace 3 (an old
+# `assign`), while the sticky progress window showed "Collecting files..." on
+# the current workspace. The move job waited for the hidden answer, and the
+# progress window looked frozen.
+#
+# Action dialogs. Sway has no general "this is a dialog" criterion for native
+# Wayland windows, so the rules name them:
+#   - Thunar: each Thunar window that is not a main window (title
+#     "<folder> - Thunar") or the progress window. A title match, not
+#     `floating`: a dialog from a job with no parent window (for example
+#     "Confirm to replace files") maps TILED, and a `floating` match missed it.
+#     `(?i)`: that parent-less dialog has app_id "Thunar", the others "thunar".
+#   - X11 apps: `window_type="dialog"`.
+for_window [app_id="(?i)^thunar$" title="^(?!.* - Thunar$|File Operation Progress$)"] floating enable, sticky enable, move position center, focus
+for_window [window_type="dialog"] floating enable, sticky enable, move position center
+
+# Progress windows: bottom-centre, 30% x 20% of the workspace.
+no_focus [title="^File Operation Progress$"]
+for_window [title="^File Operation Progress$"] floating enable, sticky enable, border normal 1, resize set width 30 ppt height 20 ppt, move position 35 ppt 78 ppt
+
+# Picture-in-picture: bottom-right, about 16:9.
+for_window [title="Picture in picture"] floating enable, sticky enable, resize set width 25 ppt height 24 ppt, move position 74 ppt 74 ppt
 
 # Dropdown terminal, toggled by $mod+grave (see config.d/default). Launched as
 # `kitty --class dropdown`; parked in the scratchpad on creation so the first
@@ -40,14 +77,16 @@ for_window [class="Google-chrome"] inhibit_idle fullscreen
 #
 # Deliberately partial: only apps with a fixed home are listed. Pinning
 # everything makes the layout rigid and fights the scratchpad.
+#
+# Thunar has no fixed home: you use it together with other apps, so it opens
+# on the current workspace. An `assign` also sends the app's DIALOGS to that
+# workspace, out of sight (see "Sticky windows" above).
 # assign [app_id="firefox"]        workspace number 2
 assign [app_id="google-chrome"]  workspace number 2
-assign [app_id="thunar"]         workspace number 3
 # assign [app_id="pavucontrol"]    workspace number 5
 
 # app_id is Wayland-native; X11 apps under XWayland expose `class` instead.
 assign [class="Google-chrome"]   workspace number 2
-assign [class="Thunar"]          workspace number 3
 
 # The command palette's terminal actions (menu.toml `terminal = true`).
 for_window [app_id="menu-term"] floating enable, resize set width 50 ppt height 50 ppt
