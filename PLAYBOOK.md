@@ -287,6 +287,7 @@ retired on 2026-09-28, `$EDITOR` is `nvim`, and plain vim is kept for root and r
 | `ttf-jetbrains-mono-nerd` | repo | **The patched Nerd Font.** See §9.4 — the base install has only `ttf-nerd-fonts-symbols`, a symbols-only fallback |
 | `google-chrome` | **AUR** | **The browser.** `$mod+o` and `$BROWSER`, and the default handler for `http`/`https`/`text/html` — §8 sets that, it is not stowed. The package ships `/usr/bin/google-chrome-stable` **only**: no bare `google-chrome`, and `Google-chrome` is the X11 WM_CLASS (`application_defaults` matches on it to assign workspace 2), never a command. Get the name wrong and `$mod+o` fails silently |
 | `kanshi` | repo | Display hotplug profiles |
+| `python-gobject` `python-cairo` | repo | The volume HUD overlay, `hud_osd.py` (§9.34): GTK 3 and gtk-layer-shell through PyGObject, drawing through pycairo. Listed because nothing here depends on them: today they are installed only for azote and meld. Absent, `check_consumers.sh` reports it, the overlay leaves no FIFO, and the volume keys work with no bar |
 | `power-profiles-daemon` | repo | `idle.sh` switches it to `performance` on AC and `balanced` on battery (§9.26). Absent, the profile never changes and nothing else notices — the switch is never fatal |
 | `gdb` | repo | crash-diagnose's symbolised backtrace (§9.33). Installed today only as a dependency of `debugedit`, so a cleanup could orphan it, and a report then just says "no symbolised backtrace" |
 | `tmux` | repo | Terminal multiplexer. Optional to the desktop, but its status bar is themed from `palettes.toml` like everything else, so a machine without it simply renders a `colors.gen.conf` nobody reads. `git` is a soft dependency of the bar's right-hand segment — absent, the branch is blank rather than broken |
@@ -2198,11 +2199,11 @@ reading `report.md`; repeat within 30 min and the toast is replaced with "2nd si
 The waybar volume icon shows the level, but only to an eye that leaves the content. So each volume
 key also shows a translucent bar at lower centre for 1.2 s, with the level as a number in the
 middle. `scripts/hud_osd.py` draws it: a GTK 3 window on the layer-shell `overlay` layer, so it
-takes no focus, no tiling space and no clicks. It needs only what waybar already pulls in
-(`gtk-layer-shell`, `python-gobject`, `python-cairo`). The keys run `scripts/hud.sh volume
+takes no focus, no tiling space and no clicks. waybar already pulls in `gtk3` and
+`gtk-layer-shell`; `python-gobject` and `python-cairo` are in `packages.txt` for it (§4.2). The keys run `scripts/hud.sh volume
 up|down|mute`, which runs pamixer exactly as the bindings did before and then writes the new
-level to `$XDG_RUNTIME_DIR/hud.fifo`. Muted, it writes `<level> muted`, and the fill turns `dim`
-inside a `critical` border.
+level to `$XDG_RUNTIME_DIR/hud.fifo`. The fill is `fg` inside a `muted` border. Muted, it writes
+`<level> muted`, and the fill turns `dim` inside a `critical` border.
 
 **The number inverts against the bar, not against the windows.** Over the filled part the digits
 are drawn in `bg`, over the empty part in `fg`, clipped exactly at the fill edge, so at 47% the
@@ -2222,7 +2223,7 @@ hud_osd.py` must be 1 after a reload, like swayidle. These rules keep the FIFO f
 | The overlay opens the FIFO **read-write** | Read-only, the FIFO reports a hang-up to every poll once the last writer closes. A blocking reader exits at EOF (the HUD works once per login); the non-blocking one here spins at 100% CPU while looking fine |
 | Every write runs under `timeout 1` | Opening a FIFO with no reader blocks. With the overlay dead, each key press leaves a hung `sh` behind |
 | Write only when the path **is** a FIFO (`-p`) | `>` on a missing path creates a regular file, which then shadows the FIFO until the overlay restarts |
-| An overlay that cannot draw removes the FIFO | Every key press waits out the 1 s timeout before it returns |
+| An overlay that cannot draw removes the FIFO: a missing palette or package, no display, no layer shell, or any failure after the FIFO was made | Every key press waits out the 1 s timeout before it returns |
 | The number is drawn twice, clipped at the fill edge | One colour for the whole number disappears into the fill (or into the empty part) at one end of the range |
 
 The HUD is decoration: pamixer has already changed the volume before any of this runs, so no HUD

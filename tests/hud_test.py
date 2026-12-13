@@ -230,6 +230,16 @@ class Daemon(Sandbox):
         self.assertFalse(self.fifo.exists(), "a FIFO with no overlay makes every key press wait")
 
 
+    def test_without_a_display_it_leaves_no_fifo(self):
+        # The window path, not --headless: GTK cannot start with no display,
+        # and a FIFO left behind would make every key press wait.
+        os.mkfifo(self.fifo)
+        r = subprocess.run([str(OSD)], env=self.env(), timeout=20,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertFalse(self.fifo.exists(), "a FIFO with no overlay makes every key press wait")
+
+
 class Parsing(unittest.TestCase):
     def setUp(self):
         self.osd = load_osd()

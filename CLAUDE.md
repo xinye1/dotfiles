@@ -198,6 +198,12 @@ PATH holding **only** the stub directory (with `/usr/bin` on it, the installed s
 "not installed" tests). The stubs log call order; the first assertion is the bug the tool exists
 for: grim before any picker. `CAPTURE_BIN` points it at a copy for mutation checks (§9.32).
 
+**Run `tests/hud_test.py` after any edit to `sway/.config/sway/scripts/hud.sh` or `hud_osd.py`.**
+pamixer is a logging stub on a PATH holding only the stub directory and a few coreutils, the
+overlay runs `--headless` or draws on an offscreen cairo surface, and `HOME`/`XDG_RUNTIME_DIR` are
+throwaway, so the volume never changes and no bar appears. Every FIFO rule and the number's
+contrast were checked by mutation. `HUD_BIN`/`HUD_OSD_BIN` point it at copies (§9.34).
+
 **Run `tests/crash_test.py` after any edit to `bin/.local/bin/crash-diagnose` or
 `crash-watch.service`.** Every tool it runs (journalctl, coredumpctl, notify-send, herdr, kitty,
 claude, pacman, systemctl, makoctl) is a stub on a PATH holding only the stub directory, so it

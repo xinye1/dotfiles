@@ -188,6 +188,13 @@ def overlay(path, colours):
     import cairo
     from gi.repository import GLib, Gtk, GtkLayerShell
 
+    # Both checked before the FIFO exists: without a display, or on a
+    # compositor with no layer shell, nothing could ever be drawn.
+    if not Gtk.init_check(sys.argv)[0]:
+        raise RuntimeError("no display to draw on")
+    if not GtkLayerShell.is_supported():
+        raise RuntimeError("the compositor has no layer shell")
+
     win = Gtk.Window()
     GtkLayerShell.init_for_window(win)
     GtkLayerShell.set_namespace(win, "hud")
@@ -256,7 +263,17 @@ def main(argv):
                 pass
         print(f"hud_osd: {e}", file=sys.stderr)
         return 1
-    overlay(path, colours)
+    try:
+        overlay(path, colours)
+    except Exception as e:
+        # Any failure to draw, before or after the FIFO was made: remove it,
+        # as above. The FIFO is this process's only while it can draw.
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        print(f"hud_osd: {e}", file=sys.stderr)
+        return 1
     return 0
 
 
