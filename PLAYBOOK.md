@@ -2234,6 +2234,7 @@ hud_osd.py` must be 1 after a reload, like swayidle. These rules keep the FIFO f
 | The overlay opens the FIFO **read-write** | Read-only, the FIFO reports a hang-up to every poll once the last writer closes. A blocking reader exits at EOF (the HUD works once per login); the non-blocking one here spins at 100% CPU while looking fine |
 | Every write runs under `timeout 1` | Opening a FIFO with no reader blocks. With the overlay dead, each key press leaves a hung `sh` behind |
 | Write only when the path **is** a FIFO (`-p`) | `>` on a missing path creates a regular file, which then shadows the FIFO until the overlay restarts |
+| The overlay retries its `mkfifo` after deleting the path again | A key press during a restart passes `-p` just before the delete, and its `>` creates a regular file before the `mkfifo`. sh cannot open without creating, so the overlay closes the race: without the retry, `mkfifo` fails and the HUD is off until the next reload |
 | An overlay that cannot draw removes the FIFO: a missing palette or package, no display, no layer shell, or any failure after the FIFO was made | Every key press waits out the 1 s timeout before it returns |
 | The number is drawn twice, clipped at the fill edge | One colour for the whole number disappears into the fill (or into the empty part) at one end of the range |
 

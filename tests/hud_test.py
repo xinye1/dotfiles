@@ -21,6 +21,7 @@ import importlib.util
 import json
 import os
 import re
+import select
 import shutil
 import stat
 import subprocess
@@ -231,13 +232,32 @@ class Daemon(Sandbox):
             time.sleep(0.02)
         return p
 
+    def line(self, p, timeout=5):
+        """One line of the overlay's output, or a failure after `timeout` s.
+        A bare readline() would wait forever on exactly the regression these
+        tests exist for: an overlay that is alive but no longer reports.
+        Reads the raw pipe into its own buffer: select() cannot see lines a
+        file object has already buffered."""
+        buf = self.__dict__.setdefault("_out", {}).setdefault(p.pid, b"")
+        deadline = time.monotonic() + timeout
+        while b"\n" not in buf:
+            left = deadline - time.monotonic()
+            ready, _, _ = select.select([p.stdout], [], [], max(left, 0))
+            self.assertTrue(ready, "the overlay reported nothing within the deadline")
+            chunk = os.read(p.stdout.fileno(), 4096)
+            self.assertTrue(chunk, "the overlay closed its output")
+            buf += chunk
+        line, buf = buf.split(b"\n", 1)
+        self._out[p.pid] = buf
+        return line.decode().strip()
+
     def test_every_key_press_reaches_the_overlay_not_just_the_first(self):
         p = self.start()
         for level, muted in (("10", "false"), ("20", "false"), ("30", "true")):
             self.assertEqual(self.hud("volume", "up", STUB_LEVEL=level,
                                       STUB_MUTED=muted).returncode, 0)
         self.assertEqual(self.hud("brightness", "down").returncode, 0)
-        lines = [p.stdout.readline().strip() for _ in range(4)]
+        lines = [self.line(p) for _ in range(4)]
         self.assertEqual(lines, ["10 volume", "20 volume", "30 muted", "60 brightness"])
         self.assertIsNone(p.poll(), "overlay exited after a writer closed")
 
@@ -247,7 +267,7 @@ class Daemon(Sandbox):
         # HUD looks perfectly fine.
         p = self.start()
         self.hud("volume", "up")
-        p.stdout.readline()
+        self.line(p)
         def cpu():
             fields = Path(f"/proc/{p.pid}/stat").read_text().rsplit(")", 1)[1].split()
             return int(fields[11]) + int(fields[12])      # utime + stime, in ticks
@@ -278,6 +298,27 @@ class Daemon(Sandbox):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertFalse(self.fifo.exists(), "a FIFO with no overlay makes every key press wait")
+
+
+    def test_a_path_that_reappears_during_restart_is_retried(self):
+        # The race make_fifo closes: the first mkfifo finds a regular file a
+        # writer's `>` created after the unlink.
+        osd = load_osd()
+        real, calls = os.mkfifo, []
+
+        def racing_mkfifo(path, mode):
+            calls.append(path)
+            if len(calls) == 1:
+                Path(path).write_text("created by a writer's >")
+            return real(path, mode)
+
+        os.mkfifo = racing_mkfifo
+        try:
+            osd.make_fifo(self.fifo)
+        finally:
+            os.mkfifo = real
+        self.assertTrue(stat.S_ISFIFO(self.fifo.stat().st_mode))
+        self.assertEqual(len(calls), 2)
 
 
 class Parsing(unittest.TestCase):

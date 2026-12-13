@@ -149,15 +149,26 @@ def draw(cr, level, kind, colours, w=WIDTH, h=HEIGHT):
         cr.restore()
 
 
-def make_fifo(path):
+def make_fifo(path, attempts=5):
     """A fresh FIFO at `path`, replacing whatever was there (a stale regular
-    file from a write to a missing path, or an old FIFO)."""
-    try:
-        if not stat.S_ISDIR(path.lstat().st_mode):
-            path.unlink()
-    except FileNotFoundError:
-        pass
-    os.mkfifo(path, 0o600)
+    file from a write to a missing path, or an old FIFO).
+
+    Retried, because a key press during a restart can recreate the path
+    between the unlink and the mkfifo: hud.sh checks `-p`, this process
+    unlinks, and the writer's `>` then creates a regular file. sh cannot open
+    without O_CREAT, so the race is closed here rather than there."""
+    for _ in range(attempts):
+        try:
+            if not stat.S_ISDIR(path.lstat().st_mode):
+                path.unlink()
+        except FileNotFoundError:
+            pass
+        try:
+            os.mkfifo(path, 0o600)
+            return
+        except FileExistsError:
+            continue
+    raise FileExistsError(f"{path} keeps reappearing; cannot make the FIFO")
 
 
 def open_fifo(path):
