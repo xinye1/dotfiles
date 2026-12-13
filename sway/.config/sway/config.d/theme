@@ -101,12 +101,15 @@ for_window [shell="x_wayland"] title_format "%class - %title"
 
 # Window borders.
 #
-# Only TWO of the five columns actually do anything here, because
-# `default_border pixel` means there is no titlebar to paint:
+# Only TWO of the five columns matter for most windows, because
+# `default_border pixel` means there is no titlebar to paint. The exceptions
+# are tabbed/stacked layouts and the progress window (`border normal`, see
+# application_defaults), which do show a titlebar:
 #
 #   border        the thin outline around the window   <- this one
-#   bground       titlebar fill      (unused: no titlebar)
-#   text          titlebar text      (unused: no titlebar)
+#   bground       titlebar fill
+#   text          titlebar text: $dim when unfocused, never $muted, because
+#                 it is text to read
 #   indicator     edge showing where the NEXT split will open
 #   child_border  the outline around a container's children   <- and this one
 #
@@ -143,7 +146,7 @@ for_window [shell="x_wayland"] title_format "%class - %title"
 # class                 border     bground    text       indicator   child_border
 client.focused          $frame     $bg        $fg_bright $indicator  $frame
 client.focused_inactive $muted     $bg        $fg        $muted      $muted
-client.unfocused        $muted     $bg        $muted     $muted      $muted
+client.unfocused        $muted     $bg        $dim       $muted      $muted
 client.urgent           $critical  $critical  $fg_bright $critical   $critical
 client.placeholder      $muted     $bg        $fg        $muted      $muted
 client.background       $bg
