@@ -2216,6 +2216,14 @@ pamixer or brightnessctl exactly as the bindings did before, then writes a line 
 The icons are the codepoints waybar's `pulseaudio` and `backlight` modules use, so the HUD and
 the bar agree; `tests/hud_test.py` fails if one of them is not in waybar's config.
 
+The steps are the old bindings' own: volume moves 2% and unmutes (`pamixer -u -i 2` / `-u -d 2`),
+the mute key toggles, and brightness moves 5% (`brightnessctl -c backlight set +5%` / `5%-`). When
+pamixer or brightnessctl gives no plain number (no sink, no backlight device), the change still
+runs and no HUD appears. A second press within the 1.2 s restarts the timer on the same bar; it
+never stacks a second one. An unknown argument exits 2 with a usage line, in both scripts.
+`hud_osd.py --headless` runs the FIFO side with no window and prints each line it would draw:
+it is what the daemon tests drive.
+
 **The number inverts against the bar, not against the windows.** Over the filled part the digits
 (and the icon) are drawn in `bg`, over the empty part in `fg`, clipped exactly at the fill edge, so
 at 47% the "4" changes colour mid-glyph. A true difference blend against the content underneath is not
