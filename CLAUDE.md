@@ -141,6 +141,7 @@ python3 tests/herdr_test.py   # stubs only; also run by theme_test.sh
 python3 tests/keyhint_test.py # sway config parser; also run by theme_test.sh
 python3 tests/menu_test.py    # the Super+Space palette; also run by theme_test.sh
 python3 tests/capture_test.py # focus-safe capture; also run by theme_test.sh
+python3 tests/lone_border_test.py # lone-window border fade; fake sway socket; also run by theme_test.sh
 python3 tests/crash_test.py   # crash → Claude diagnosis; stubs only; also run by theme_test.sh
 python3 tests/claude_tray_test.py # Windows tray; PowerShell half skips without WSL interop
 python3 tests/statusline_test.py  # Claude Code status line; also run by theme_test.sh

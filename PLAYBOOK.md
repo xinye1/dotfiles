@@ -165,11 +165,12 @@ isolation.
 | `bg` | window bg, waybar bg, terminal bg, swaylock indicator inside |
 | `surface` | mako body, popovers, cards, fuzzel-adjacent chrome |
 | `sel` | fuzzel selection, terminal selection bg |
-| `muted` | unfocused border, placeholders, calendar weeks — **structure, not prose** |
+| `muted` | unfocused border, focused border of a lone window, placeholders, calendar weeks — **structure, not prose** |
 | `dim` | secondary *text* that still has to be read: tooltip subtitles, reset countdowns, chart labels, footers (§9.28) |
 | `fg` | body text everywhere |
 | `fg_bright` | focused window title, active text |
-| **`accent`** | sway focused border, waybar focused workspace, fuzzel border |
+| **`accent`** | waybar focused workspace, fuzzel border |
+| `frame` | sway focused border when the workspace holds several windows — the calm sibling of `accent` (§9.8) |
 | `accent2` | focused-inactive border, calendar weekdays, waybar mode |
 | `indicator` | sway split indicator — where the next window will open |
 | **`critical`** | urgent window, critical CPU/battery, destructive actions |
@@ -755,7 +756,7 @@ Three separate surprises, all hit while tuning the borders:
 - **`default_border` only affects windows created after the reload.** Existing windows keep the
   width they were born with, so a reload looks like it did nothing. Fix them in place:
   ```sh
-  swaymsg '[title=".*"] border pixel 2'
+  swaymsg '[title=".*"] border pixel 1'
   ```
 - **Runtime `gaps` changes survive `swaymsg reload`.** Once you run `swaymsg gaps inner all set 20`,
   that value sticks for existing workspaces; the config line only sets the default for new ones.
@@ -769,6 +770,14 @@ Three separate surprises, all hit while tuning the borders:
   is being ignored.
 - **`smart_borders on` hides borders when a workspace holds one window** — which is precisely when
   a maximised window and the bar most need distinguishing. Set to `off`.
+
+Borders are 1 px (2 floating). With several windows the focused one wears `frame`; alone on its
+workspace it drops to `muted`, since it only has to separate itself from the bar. sway cannot key a
+colour on window count, so `scripts/lone_border.py` subscribes to window and workspace events and
+swaps `client.focused` at runtime (`tests/lone_border_test.py`, fake socket only). It reads its
+colours from `theme.gen.env` at start; a palette switch reloads sway, which restarts it.
+`client.focused` is global but only the focused window wears it, so a lone window on a *second*
+output still shows `focused_inactive` (`accent2`).
 
 For a single window on a workspace, the visible margin is `outer + inner` (with `outer 4 inner 8`,
 measured 12 px on all sides). Everyday gaps are now `0 / 0`, so there is no margin at all and the
@@ -960,7 +969,7 @@ have to be moved back.
 lualine's default `theme = 'auto'` reads `g:colors_name` and loads its *own* bundled theme of that
 name — it ships both `nord` and `gruvbox`, so it always finds one and paints the bar a few shades
 off the waybar above it, erroring never. `nvim/.config/nvim/statusline.lua` hands it a table built
-from the fourteen roles instead. Apply the same rule to any future self-theming plugin: if it can
+from the fifteen roles instead. Apply the same rule to any future self-theming plugin: if it can
 choose colours, feed it the roles explicitly.
 
 ### 9.18 tmux has no colour indirection, and no error for a missing one
