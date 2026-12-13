@@ -4,7 +4,7 @@
 -- shared runtimepath. They agree on behaviour because both are edited, not
 -- because one includes the other.
 --
--- The colourscheme is written by hand from the thirteen roles in PLAYBOOK.md
+-- The colourscheme is written by hand from the roles in PLAYBOOK.md
 -- §3.1 rather than taken from a plugin, so nvim tracks the same palette as
 -- waybar and sway rather than a third party's reading of it. lualine is a
 -- plugin, but it is themed from those same roles — see statusline.lua.

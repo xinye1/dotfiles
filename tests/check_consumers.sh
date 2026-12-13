@@ -116,6 +116,21 @@ else
        "no waybar running -- this check only means anything inside the live session"
 fi
 
+# The lone-window border fade (PLAYBOOK §9.8) restarts on every reload through
+# `pkill -x lone_border.py`. Before it named itself, that pkill missed it and
+# each reload leaked one more copy, so: exactly one, inside a live session.
+if [ -n "${SWAYSOCK:-}" ] && swaymsg -t get_version >/dev/null 2>&1; then
+    n=$(pgrep -xc lone_border.py 2>/dev/null)
+    if [ "${n:-0}" = 1 ]; then
+        ok "one lone_border.py runs"
+    else
+        no "one lone_border.py runs" \
+           "pgrep -xc lone_border.py = ${n:-0}, expected 1; swaymsg reload repairs it"
+    fi
+else
+    sk "one lone_border.py runs" "no live sway session"
+fi
+
 # --- waybar ---
 # No --check-config exists, so it has to be started. The signal is survival:
 # a config or style error makes waybar exit at once, a good one keeps it up.

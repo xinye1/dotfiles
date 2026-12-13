@@ -1,4 +1,4 @@
--- lualine, themed from the thirteen roles.
+-- lualine, themed from the roles.
 --
 -- Palette-neutral, like highlights.lua: it holds no colours, only the decision
 -- about which role paints which part of the bar. Called from highlights.lua

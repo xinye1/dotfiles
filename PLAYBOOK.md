@@ -165,12 +165,13 @@ isolation.
 | `bg` | window bg, waybar bg, terminal bg, swaylock indicator inside |
 | `surface` | mako body, popovers, cards, fuzzel-adjacent chrome |
 | `sel` | fuzzel selection, terminal selection bg |
-| `muted` | unfocused border, placeholders, calendar weeks — **structure, not prose** |
+| `muted` | every border but the focused one (unfocused, focused-inactive, a lone window's), placeholders, calendar weeks — **structure, not prose** |
 | `dim` | secondary *text* that still has to be read: tooltip subtitles, reset countdowns, chart labels, footers (§9.28) |
 | `fg` | body text everywhere |
 | `fg_bright` | focused window title, active text |
-| **`accent`** | sway focused border, waybar focused workspace, fuzzel border |
-| `accent2` | focused-inactive border, calendar weekdays, waybar mode |
+| **`accent`** | waybar focused workspace, fuzzel border |
+| `frame` | sway focused border when the workspace holds several windows — the calm sibling of `accent` (§9.8) |
+| `accent2` | calendar weekdays, waybar mode |
 | `indicator` | sway split indicator — where the next window will open |
 | **`critical`** | urgent window, critical CPU/battery, destructive actions |
 | `warning` | warning states, "today" in the calendar, keep-awake on |
@@ -756,7 +757,7 @@ Three separate surprises, all hit while tuning the borders:
 - **`default_border` only affects windows created after the reload.** Existing windows keep the
   width they were born with, so a reload looks like it did nothing. Fix them in place:
   ```sh
-  swaymsg '[title=".*"] border pixel 2'
+  swaymsg '[title=".*"] border pixel 1'
   ```
 - **Runtime `gaps` changes survive `swaymsg reload`.** Once you run `swaymsg gaps inner all set 20`,
   that value sticks for existing workspaces; the config line only sets the default for new ones.
@@ -770,6 +771,19 @@ Three separate surprises, all hit while tuning the borders:
   is being ignored.
 - **`smart_borders on` hides borders when a workspace holds one window** — which is precisely when
   a maximised window and the bar most need distinguishing. Set to `off`.
+
+Borders are 1 px (2 floating). With several windows the focused one wears `frame`; alone on its
+workspace it drops to `muted`, since it only has to separate itself from the bar. sway cannot key a
+colour on window count, so `scripts/lone_border.py` subscribes to window and workspace events and
+swaps `client.focused` at runtime (`tests/lone_border_test.py`, fake socket only). It reads its
+colours from `theme.gen.env` at start; a palette switch reloads sway, which restarts it.
+Every window that is not focused is `muted`, `focused_inactive` included (it was `accent2`, an
+orange second frame in a nested split under gruvbox), so a lone window on a *second* output is
+grey too. Tabbed or stacked siblings count as several
+windows. If `theme` skips the reload because the sway config is invalid, the script keeps the old
+palette's colours until the next reload. The script names itself `lone_border.py` with prctl:
+under `env python3` its name was `python3`, the `pkill -x` missed it, and every reload leaked
+one copy. `check_consumers.sh` asserts exactly one runs.
 
 For a single window on a workspace, the visible margin is `outer + inner` (with `outer 4 inner 8`,
 measured 12 px on all sides). Everyday gaps are now `0 / 0`, so there is no margin at all and the
@@ -961,7 +975,7 @@ have to be moved back.
 lualine's default `theme = 'auto'` reads `g:colors_name` and loads its *own* bundled theme of that
 name — it ships both `nord` and `gruvbox`, so it always finds one and paints the bar a few shades
 off the waybar above it, erroring never. `nvim/.config/nvim/statusline.lua` hands it a table built
-from the fourteen roles instead. Apply the same rule to any future self-theming plugin: if it can
+from the roles instead. Apply the same rule to any future self-theming plugin: if it can
 choose colours, feed it the roles explicitly.
 
 ### 9.18 tmux has no colour indirection, and no error for a missing one
@@ -2202,7 +2216,7 @@ reading `report.md`; repeat within 30 min and the toast is replaced with "2nd si
 | Screen share / file picker misbehaves | Portal backend | `systemctl --user show-environment \| grep XDG_CURRENT`; §6.4 |
 | Background reverted to an image | azote | §9.3 |
 | Notification icons missing | mako `icon-path` | Must be a directory that exists |
-| Border width change ignored | Applies to new windows only | `swaymsg '[title=".*"] border pixel 2'`; §9.8 |
+| Border width change ignored | Applies to new windows only | `swaymsg '[title=".*"] border pixel 1'`; §9.8 |
 | Gaps stuck at an old value | A runtime `gaps` command overrode the config | `swaymsg gaps inner all set 0; swaymsg gaps outer all set 0`; §9.8 |
 | `htoprc` edit reverted | A running htop flushed its in-memory settings on quit | `pkill -9 htop`, then edit; §9.16 |
 | htop changes stopped reaching the repo | `rename()` replaced the symlink | `ls -ld ~/.config/htop` must be a symlink; §9.16 |
