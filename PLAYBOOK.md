@@ -2193,6 +2193,43 @@ reading `report.md`; repeat within 30 min and the toast is replaced with "2nd si
 → `Dev › Diagnose a crash…` gives the same as a click; `grep -c COREDUMP_ENVIRON
 ~/.local/state/crash-reports/*/report.md` is 0 for every report.
 
+### 9.34 The volume HUD: an overlay behind a FIFO, and the ways that shape fails
+
+The waybar volume icon shows the level, but only to an eye that leaves the content. So each volume
+key also shows a translucent bar at lower centre for 1.2 s, with the level as a number in the
+middle. `scripts/hud_osd.py` draws it: a GTK 3 window on the layer-shell `overlay` layer, so it
+takes no focus, no tiling space and no clicks. It needs only what waybar already pulls in
+(`gtk-layer-shell`, `python-gobject`, `python-cairo`). The keys run `scripts/hud.sh volume
+up|down|mute`, which runs pamixer exactly as the bindings did before and then writes the new
+level to `$XDG_RUNTIME_DIR/hud.fifo`. Muted, it writes `<level> muted`, and the fill turns `dim`
+inside a `critical` border.
+
+**The number inverts against the bar, not against the windows.** Over the filled part the digits
+are drawn in `bg`, over the empty part in `fg`, clipped exactly at the fill edge, so at 47% the
+"4" changes colour mid-glyph. A true difference blend against the content underneath is not
+possible: sway composites the overlay after the overlay has drawn, so those pixels never reach
+it. The 70% `bg` behind the bar is what keeps the `fg` digits readable over any content. Colours
+come from `theme.gen.env` at start, so a switch takes effect through the `exec_always` restart.
+
+The first version used `wob`, which draws a bar but no text; it was replaced the same day.
+
+`exec_always sh -c 'pkill -x hud_osd.py; exec …/hud_osd.py'` is the §9.2 shape, so `pgrep -xc
+hud_osd.py` must be 1 after a reload, like swayidle. These rules keep the FIFO from biting, and
+`tests/hud_test.py` turns red without each one (checked by mutation):
+
+| Rule | Without it |
+|---|---|
+| The overlay opens the FIFO **read-write** | Read-only, the FIFO reports a hang-up to every poll once the last writer closes. A blocking reader exits at EOF (the HUD works once per login); the non-blocking one here spins at 100% CPU while looking fine |
+| Every write runs under `timeout 1` | Opening a FIFO with no reader blocks. With the overlay dead, each key press leaves a hung `sh` behind |
+| Write only when the path **is** a FIFO (`-p`) | `>` on a missing path creates a regular file, which then shadows the FIFO until the overlay restarts |
+| An overlay that cannot draw removes the FIFO | Every key press waits out the 1 s timeout before it returns |
+| The number is drawn twice, clipped at the fill edge | One colour for the whole number disappears into the fill (or into the empty part) at one end of the range |
+
+The HUD is decoration: pamixer has already changed the volume before any of this runs, so no HUD
+failure can stop a volume key. `check_consumers.sh` runs `hud_osd.py --check`, which loads GTK,
+layer shell and the palette roles and exits. Brightness keys still have no HUD; adding one is a
+`brightness` case in `hud.sh`, plus a way to tell the overlay which icon or style to use.
+
 ## 10. Troubleshooting
 
 | Symptom | Likely cause | Check / fix |

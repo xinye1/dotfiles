@@ -210,6 +210,19 @@ if have mako; then
     esac
 fi
 
+# --- the volume HUD overlay (PLAYBOOK §9.34) ---
+# `hud_osd.py --check` loads what the live overlay needs -- PyGObject, GTK 3,
+# gtk-layer-shell and every role it draws with from the rendered
+# theme.gen.env -- then exits without a window or a FIFO. A role renamed in the
+# template, or a package dropped in a cleanup, fails here instead of as a
+# volume key that quietly shows nothing.
+hud="$repo/sway/.config/sway/scripts/hud_osd.py"
+if out=$(timeout 10 "$hud" --check 2>&1); then
+    ok "hud overlay loads GTK, layer shell and the palette"
+else
+    no "hud overlay loads GTK, layer shell and the palette" "$(printf '%s' "$out" | head -2)"
+fi
+
 # --- tmux ---
 # tmux has no --check-config, but starting a server on a PRIVATE socket against
 # the live config is equivalent and cannot disturb a running session: `-L` names

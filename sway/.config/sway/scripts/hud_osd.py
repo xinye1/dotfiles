@@ -1,0 +1,264 @@
+#!/usr/bin/python3
+"""hud_osd.py — the volume HUD's overlay (PLAYBOOK §9.34).
+
+A translucent bar, lower centre, shown for a moment after each volume key,
+with the level as a number in the middle. It reads `<level>` or
+`<level> muted` lines from $XDG_RUNTIME_DIR/hud.fifo, which `hud.sh volume`
+writes after pamixer has changed the volume.
+
+The number inverts against the bar: over the filled part it is drawn in `bg`,
+over the empty part in `fg`, split exactly at the fill edge. So at every level
+each digit sits on a colour it contrasts with. It cannot invert against the
+windows underneath: sway composites the overlay after it has drawn, so their
+pixels are never visible to it. The 70% `bg` behind the bar is what keeps the
+`fg` half readable over any content.
+
+This replaced wob, which draws a bar but no text.
+
+    hud_osd.py              run the overlay (exec_always, via `pkill -x hud_osd.py`)
+    hud_osd.py --check      load GTK, layer shell and the palette, then exit
+    hud_osd.py --headless   no window: print each value it would draw (tests)
+
+/usr/bin/python3 rather than `env python3`: PyGObject is the system package,
+and a version manager's python earlier on PATH would not have it.
+"""
+import os
+import stat
+import sys
+from pathlib import Path
+
+FIFO_NAME = "hud.fifo"
+TIMEOUT_MS = 1200
+WIDTH, HEIGHT = 320, 30
+MARGIN_BOTTOM = 160          # clear of the bar and of mako's corner
+BORDER, PAD, RADIUS = 2, 3, 6
+BG_ALPHA = 0.70
+FONT = "JetBrainsMono Nerd Font"
+# Every key the drawing uses. tests/hud_test.py asserts each one is in
+# theme.gen.env.tmpl, so a renamed role fails there, not as a dead HUD.
+ROLES = ("BG", "FG", "DIM", "MUTED", "CRITICAL")
+
+
+def fifo_path(env=os.environ):
+    runtime = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return Path(runtime) / FIFO_NAME
+
+
+def parse_line(line):
+    """`42` -> (42, False); `42 muted` -> (42, True); anything else -> None."""
+    words = line.split()
+    if not words or not words[0].isdigit() or len(words) > 2:
+        return None
+    if len(words) == 2 and words[1] != "muted":
+        return None
+    return min(int(words[0]), 100), len(words) == 2
+
+
+def parse_env(text):
+    """theme.gen.env's `KEY=#rrggbb` lines -> {KEY: (r, g, b)} in 0..1."""
+    colours = {}
+    for line in text.splitlines():
+        key, sep, val = line.strip().partition("=")
+        if sep and len(val) == 7 and val.startswith("#"):
+            try:
+                colours[key] = tuple(int(val[i:i + 2], 16) / 255 for i in (1, 3, 5))
+            except ValueError:
+                pass
+    return colours
+
+
+def load_colours(home):
+    path = Path(home) / ".config/sway/theme.gen.env"
+    colours = parse_env(path.read_text())
+    missing = [r for r in ROLES if r not in colours]
+    if missing:
+        raise KeyError(f"{path} lacks {', '.join(missing)}")
+    return colours
+
+
+def rounded(cr, x, y, w, h, r):
+    from math import pi
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -pi / 2, 0)
+    cr.arc(x + w - r, y + h - r, r, 0, pi / 2)
+    cr.arc(x + r, y + h - r, r, pi / 2, pi)
+    cr.arc(x + r, y + r, r, pi, 3 * pi / 2)
+    cr.close_path()
+
+
+def draw(cr, level, muted, colours, w=WIDTH, h=HEIGHT):
+    """Paint the HUD on a cairo context of size w x h."""
+    import cairo
+    bg, fg = colours["BG"], colours["FG"]
+    fill = colours["DIM"] if muted else fg
+    edge = colours["CRITICAL"] if muted else colours["MUTED"]
+
+    cr.save()
+    cr.set_operator(cairo.OPERATOR_SOURCE)
+    cr.set_source_rgba(0, 0, 0, 0)
+    cr.paint()
+    cr.restore()
+
+    rounded(cr, 0, 0, w, h, RADIUS)
+    cr.set_source_rgba(*bg, BG_ALPHA)
+    cr.fill()
+    rounded(cr, BORDER / 2, BORDER / 2, w - BORDER, h - BORDER, RADIUS - BORDER / 2)
+    cr.set_source_rgb(*edge)
+    cr.set_line_width(BORDER)
+    cr.stroke()
+
+    inset = BORDER + PAD
+    inner_w, inner_h = w - 2 * inset, h - 2 * inset
+    edge_x = inset + round(inner_w * level / 100)
+    cr.rectangle(inset, inset, edge_x - inset, inner_h)
+    cr.set_source_rgb(*fill)
+    cr.fill()
+
+    text = f"{level}%"
+    cr.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    cr.set_font_size(inner_h * 0.8)
+    ext = cr.text_extents(text)
+    x = w / 2 - ext.x_bearing - ext.width / 2
+    y = h / 2 - ext.y_bearing - ext.height / 2
+    # The same glyphs twice, each clipped to one side of the fill edge.
+    for clip_x, clip_w, colour in ((0, edge_x, bg), (edge_x, w - edge_x, fg)):
+        cr.save()
+        cr.rectangle(clip_x, 0, clip_w, h)
+        cr.clip()
+        cr.set_source_rgb(*colour)
+        cr.move_to(x, y)
+        cr.show_text(text)
+        cr.restore()
+
+
+def make_fifo(path):
+    """A fresh FIFO at `path`, replacing whatever was there (a stale regular
+    file from a write to a missing path, or an old FIFO)."""
+    try:
+        if not stat.S_ISDIR(path.lstat().st_mode):
+            path.unlink()
+    except FileNotFoundError:
+        pass
+    os.mkfifo(path, 0o600)
+
+
+def open_fifo(path):
+    # Read-WRITE, so this process is always a writer too. Read-only, the FIFO
+    # reports a hang-up to every poll once the last writer closes: a blocking
+    # reader sees EOF and the HUD works once per login, and this non-blocking
+    # one spins the main loop at full CPU (PLAYBOOK §9.34).
+    return os.open(path, os.O_RDWR | os.O_NONBLOCK)
+
+
+class Reader:
+    """Splits the FIFO's bytes into lines; calls on_value for each valid one."""
+
+    def __init__(self, fd, on_value):
+        self.fd, self.on_value, self.buf = fd, on_value, b""
+
+    def __call__(self, *_):
+        try:
+            self.buf += os.read(self.fd, 4096)
+        except BlockingIOError:
+            return True
+        *lines, self.buf = self.buf.split(b"\n")
+        for raw in lines:
+            value = parse_line(raw.decode("utf-8", "replace"))
+            if value is not None:
+                self.on_value(*value)
+        return True
+
+
+def headless(path):
+    from gi.repository import GLib
+    make_fifo(path)
+    fd = open_fifo(path)
+
+    def show(level, muted):
+        print(level, "muted" if muted else "", flush=True)
+
+    GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, fd, GLib.IOCondition.IN, Reader(fd, show))
+    GLib.MainLoop().run()
+
+
+def overlay(path, colours):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("GtkLayerShell", "0.1")
+    import cairo
+    from gi.repository import GLib, Gtk, GtkLayerShell
+
+    win = Gtk.Window()
+    GtkLayerShell.init_for_window(win)
+    GtkLayerShell.set_namespace(win, "hud")
+    GtkLayerShell.set_layer(win, GtkLayerShell.Layer.OVERLAY)
+    GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.BOTTOM, True)
+    GtkLayerShell.set_margin(win, GtkLayerShell.Edge.BOTTOM, MARGIN_BOTTOM)
+    GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
+    win.set_app_paintable(True)
+    visual = win.get_screen().get_rgba_visual()
+    if visual is not None:
+        win.set_visual(visual)
+    win.set_size_request(WIDTH, HEIGHT)
+
+    state = {"level": 0, "muted": False, "timer": 0}
+    area = Gtk.DrawingArea()
+    area.connect("draw", lambda _w, cr: draw(cr, state["level"], state["muted"], colours,
+                                             _w.get_allocated_width(), _w.get_allocated_height()))
+    win.add(area)
+    # Clicks pass through to the window underneath: an empty input region.
+    win.connect("realize", lambda w: w.input_shape_combine_region(cairo.Region()))
+
+    def hide():
+        state["timer"] = 0
+        win.hide()
+        return False
+
+    def show(level, muted):
+        state["level"], state["muted"] = level, muted
+        win.show_all()
+        area.queue_draw()
+        if state["timer"]:
+            GLib.source_remove(state["timer"])
+        state["timer"] = GLib.timeout_add(TIMEOUT_MS, hide)
+
+    make_fifo(path)
+    fd = open_fifo(path)
+    GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, fd, GLib.IOCondition.IN, Reader(fd, show))
+    Gtk.main()
+
+
+def main(argv):
+    mode = argv[1] if len(argv) > 1 else ""
+    if mode not in ("", "--check", "--headless"):
+        print("usage: hud_osd.py [--check | --headless]", file=sys.stderr)
+        return 2
+    path = fifo_path()
+    try:
+        colours = load_colours(os.environ.get("HOME", "~"))
+        if mode == "--headless":
+            headless(path)
+            return 0
+        import gi
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("GtkLayerShell", "0.1")
+        from gi.repository import Gtk, GtkLayerShell  # noqa: F401
+        if mode == "--check":
+            print("hud_osd: GTK, layer shell and palette ok")
+            return 0
+    except (OSError, KeyError, ValueError, ImportError) as e:
+        # Cannot draw: leave no FIFO, so `hud.sh volume` returns at once
+        # instead of waiting out its timeout on every key press.
+        if mode != "--check":
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+        print(f"hud_osd: {e}", file=sys.stderr)
+        return 1
+    overlay(path, colours)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
