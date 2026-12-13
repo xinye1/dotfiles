@@ -69,8 +69,9 @@ fg = "#ebdbb2"
 fg_bright = "#fbf1c7"
 accent = "#fabd2f"
 accent2 = "#d65d0e"
-# gruvbox's neutral yellow, the darker sibling of `accent` (bright yellow).
-frame = "#d79921"
+# gruvbox's faded yellow, two steps below `accent` (bright yellow). Neutral
+# yellow (#d79921) was tried first and still read as loud at 1 px.
+frame = "#b57614"
 indicator = "#8ec07c"
 critical = "#fb4934"
 warning = "#fe8019"
