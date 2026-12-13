@@ -205,7 +205,7 @@ points it at a copy for mutation checks (§9.33).
 For sway changes: `sway --validate -c ~/.config/sway/config` **before** `swaymsg reload`, then
 `pgrep -xc swayidle` (must be exactly 1, and still 1 after a second reload) and
 `pgrep -xc waybar_run.sh` (same, and every `waybar`'s `PPid` must be that supervisor — never 1,
-which means orphaned; §9.29). A reload proves
+which means orphaned; §9.29), and `pgrep -xc lone_border.py` (same; §9.8). A reload proves
 nothing about **login** — it takes a different code path — so `tests/theme_test.sh` carries the
 startup-only assertion (`check_sway_exec.py`); run it for any `exec` line you touch (§9.2).
 

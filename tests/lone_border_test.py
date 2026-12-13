@@ -1,9 +1,12 @@
 """lone_border.py against a fake sway IPC socket; never reaches the live sway.
 
 The fake answers GET_TREE from a script of trees and records every RUN_COMMAND.
-After each command it sends one window event, which makes the script look again.
-The assertions: one window -> $muted, several (tiled or floating) -> $frame, an
-unchanged count sends nothing, and EOF on the socket ends the script.
+After each GET_TREE reply it sends one window event, which makes the script look
+again; when the trees run out it closes the socket. The assertions: one window
+-> $muted, several (tiled or floating) -> $frame, only the focused workspace
+counts, an empty focused workspace is not lone, the command keeps all five
+columns, an unchanged count sends nothing, the process is named for the
+exec_always `pkill -x`, no theme.gen.env sends nothing, and EOF ends the script.
 
 LONE_BORDER_BIN points it at a copy for mutation checks.
 """

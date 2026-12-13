@@ -777,7 +777,11 @@ colour on window count, so `scripts/lone_border.py` subscribes to window and wor
 swaps `client.focused` at runtime (`tests/lone_border_test.py`, fake socket only). It reads its
 colours from `theme.gen.env` at start; a palette switch reloads sway, which restarts it.
 `client.focused` is global but only the focused window wears it, so a lone window on a *second*
-output still shows `focused_inactive` (`accent2`).
+output still shows `focused_inactive` (`accent2`). Tabbed or stacked siblings count as several
+windows. If `theme` skips the reload because the sway config is invalid, the script keeps the old
+palette's colours until the next reload. The script names itself `lone_border.py` with prctl:
+under `env python3` its name was `python3`, the `pkill -x` missed it, and every reload leaked
+one copy. `check_consumers.sh` asserts exactly one runs.
 
 For a single window on a workspace, the visible margin is `outer + inner` (with `outer 4 inner 8`,
 measured 12 px on all sides). Everyday gaps are now `0 / 0`, so there is no margin at all and the
@@ -969,7 +973,7 @@ have to be moved back.
 lualine's default `theme = 'auto'` reads `g:colors_name` and loads its *own* bundled theme of that
 name — it ships both `nord` and `gruvbox`, so it always finds one and paints the bar a few shades
 off the waybar above it, erroring never. `nvim/.config/nvim/statusline.lua` hands it a table built
-from the fifteen roles instead. Apply the same rule to any future self-theming plugin: if it can
+from the roles instead. Apply the same rule to any future self-theming plugin: if it can
 choose colours, feed it the roles explicitly.
 
 ### 9.18 tmux has no colour indirection, and no error for a missing one
@@ -2169,7 +2173,7 @@ reading `report.md`; repeat within 30 min and the toast is replaced with "2nd si
 | Screen share / file picker misbehaves | Portal backend | `systemctl --user show-environment \| grep XDG_CURRENT`; §6.4 |
 | Background reverted to an image | azote | §9.3 |
 | Notification icons missing | mako `icon-path` | Must be a directory that exists |
-| Border width change ignored | Applies to new windows only | `swaymsg '[title=".*"] border pixel 2'`; §9.8 |
+| Border width change ignored | Applies to new windows only | `swaymsg '[title=".*"] border pixel 1'`; §9.8 |
 | Gaps stuck at an old value | A runtime `gaps` command overrode the config | `swaymsg gaps inner all set 0; swaymsg gaps outer all set 0`; §9.8 |
 | `htoprc` edit reverted | A running htop flushed its in-memory settings on quit | `pkill -9 htop`, then edit; §9.16 |
 | htop changes stopped reaching the repo | `rename()` replaced the symlink | `ls -ld ~/.config/htop` must be a symlink; §9.16 |
