@@ -25,6 +25,9 @@ fg = "#d8dee9"
 fg_bright = "#eceff4"
 accent = "#88c0d0"
 accent2 = "#5e81ac"
+# The focused window's border when it shares the workspace: nord9, the frost
+# step below `accent` (nord8). Calm at 1 px, still the brightest edge on screen.
+frame = "#81a1c1"
 indicator = "#8fbcbb"
 critical = "#bf616a"
 warning = "#ebcb8b"
@@ -66,6 +69,9 @@ fg = "#ebdbb2"
 fg_bright = "#fbf1c7"
 accent = "#fabd2f"
 accent2 = "#d65d0e"
+# gruvbox's faded yellow, two steps below `accent` (bright yellow). Neutral
+# yellow (#d79921) was tried first and still read as loud at 1 px.
+frame = "#b57614"
 indicator = "#8ec07c"
 critical = "#fb4934"
 warning = "#fe8019"

@@ -263,6 +263,10 @@ sh "$REPO/tests/lock_test.sh" >/dev/null
 # swayidle is never killed nor the real profile switched. A failure aborts.
 sh "$REPO/tests/idle_test.sh" >/dev/null
 
+# The lone-window border fade (lone_border.py): a fake sway socket only, so
+# the live client.focused is never touched. A failure aborts.
+quiet_suite lone_border_test.py
+
 # Focus-safe capture (capture.py): stubs only; a failure aborts. Its first
 # assertion is the bug it fixes -- grim must run before any picker.
 quiet_suite capture_test.py

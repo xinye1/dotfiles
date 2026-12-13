@@ -16,14 +16,14 @@ exec_always ~/.config/sway/scripts/import-gsettings
 # gaps inner   space BETWEEN adjacent windows.        try 4 (tight) .. 16 (airy)
 # gaps outer   space around the edge of the workspace, on top of inner.
 #              Negative values are legal and pull windows back toward the edge.
-# default_border pixel N   border thickness in px. 1 is nearly invisible on a
-#              HiDPI panel at scale 2; 2 is the sweet spot; 3+ starts to shout.
+# default_border pixel N   border thickness in logical px (2 physical at
+#              scale 2). 1 is quiet, and the colour carries focus; 2+ shouts.
 # smart_borders   see below.
 #
 # Live experiments without editing the file (they reset on reload):
 #   swaymsg gaps inner all set 12
 #   swaymsg gaps outer all set 6
-#   swaymsg border pixel 3          # focused window only
+#   swaymsg border pixel 2          # focused window only
 #
 # Colours are further down, in the `client.*` block.
 
@@ -39,8 +39,8 @@ gaps outer 0
 # `normal` instead would bring back a titlebar with the window title in it.
 # Floating windows get a thicker border: they overlap other windows rather than
 # sitting in the grid, so they need more to separate them from what's beneath.
-default_border pixel 2
-default_floating_border pixel 3
+default_border pixel 1
+default_floating_border pixel 2
 
 # smart_borders on = hide borders when a workspace holds only ONE window.
 # Off, because the everyday gaps are zero: with no desktop showing around it, a
@@ -113,25 +113,45 @@ for_window [shell="x_wayland"] title_format "%class - %title"
 # So to change what you see, change columns 1 and 5 together. The others are
 # left in place because sway's syntax requires all five.
 #
-# The brightness ladder, faint -> bright:
-#   unfocused         $muted    (nord3  #4C566A for Nord)   present but quiet
-#   focused_inactive  $accent2  (nord10 #5E81AC for Nord)   focused on another output/container
-#   focused           $accent   (nord8  #88C0D0 for Nord)   the one you're typing into
+# Two steps only, faint -> bright:
+#   unfocused         $muted    (nord3  #4C566A for Nord)   every window you are not in
+#   focused_inactive  $muted    the same grey               last-focused in another output/container
+#   focused           $frame    (nord9  #81A1C1 for Nord)   the one you're typing into
+#
+# focused_inactive was $accent2 (orange under gruvbox). It painted a second,
+# coloured frame in a nested split, which competed with the real focus. One
+# grey for every window that is not focused leaves $frame the only colour.
+#
+# $frame, not $accent: at 1 px a calm colour is still the brightest edge on
+# screen, and $accent is kept for things that should pop (waybar, fuzzel).
+#
+# A focused window ALONE on its workspace drops to $muted: there is nothing to
+# tell it apart from, so the border is only the edge against the bar. sway
+# cannot key a colour on window count, so scripts/lone_border.py swaps
+# client.focused at runtime; the line below is what it starts from.
 #
 # unfocused was nord1 #3B4252, only one step off the nord0 background — which
 # is why inactive windows appeared to have no border at all. nord3 is the
 # faintest Nord value that still reads against nord0.
 #
-# To make inactive borders fainter still, step it down to #434C5E (nord2);
-# to make the active one louder, #8FBCBB (nord7) or #ECEFF4 (nord6).
+# To make inactive borders fainter still, change `muted` in palettes.toml (it
+# drives both grey lines below, and every other `muted` user with them);
+# to make the active one louder, change `frame` in palettes.toml, not the
+# client.focused line below: lone_border.py rewrites that line at runtime
+# from FRAME and MUTED in theme.gen.env.
 #
 # class                 border     bground    text       indicator   child_border
-client.focused          $accent    $bg        $fg_bright $indicator  $accent
-client.focused_inactive $accent2   $bg        $fg        $accent2    $accent2
+client.focused          $frame     $bg        $fg_bright $indicator  $frame
+client.focused_inactive $muted     $bg        $fg        $muted      $muted
 client.unfocused        $muted     $bg        $muted     $muted      $muted
 client.urgent           $critical  $critical  $fg_bright $critical   $critical
 client.placeholder      $muted     $bg        $fg        $muted      $muted
 client.background       $bg
+
+# The lone-window fade above. exec_always plus the pkill, in an `sh -c` so the
+# `;` survives startup (PLAYBOOK §9.2). It holds only its own socket, so the
+# pkill leaves nothing behind.
+exec_always sh -c 'pkill -x lone_border.py; exec ~/.config/sway/scripts/lone_border.py'
 
 #
 # Status Bar:
