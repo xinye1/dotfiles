@@ -64,14 +64,19 @@ STUB
 chmod +x "$sandbox/bin/waybar"
 
 start_supervisor() {
+    seen=$(wc -l <"$SPAWNS")
     "$WBR_BIN" </dev/null >"$sandbox/out" 2>&1 &
     sup=$!
     track "$sup"
-    # Wait for the first child rather than sleeping a guessed interval.
+    # Wait for the stub to record its own PID. The first child of the supervisor
+    # is not enough: its startup runs short-lived ones (date, wc, seq).
     n=0
     while [ "$n" -lt 50 ]; do
-        child=$(pgrep -P "$sup" 2>/dev/null | head -1)
-        [ -n "$child" ] && { track "$child"; return 0; }
+        if [ "$(wc -l <"$SPAWNS")" -gt "$seen" ]; then
+            child=$(tail -n 1 "$SPAWNS")
+            track "$child"
+            [ "$(awk '/^PPid:/{print $2}' "/proc/$child/status" 2>/dev/null)" = "$sup" ] && return 0
+        fi
         sleep 0.1
         n=$((n+1))
     done
@@ -186,14 +191,12 @@ if start_supervisor; then
     fi
     # Crash recovery must still work after the signals.
     kill -KILL "$c" 2>/dev/null
-    n=0; next=''
-    while [ "$n" -lt 50 ]; do
-        next=$(pgrep -P "$sup" -x waybar 2>/dev/null || pgrep -P "$sup" -x sleep 2>/dev/null)
-        [ "$(wc -l <"$SPAWNS")" -gt "$after" ] && break
+    n=0
+    while [ "$n" -lt 50 ] && [ "$(wc -l <"$SPAWNS")" -le "$after" ]; do
         sleep 0.1; n=$((n+1))
     done
-    for p in $next; do track "$p"; done
     if [ "$(wc -l <"$SPAWNS")" -gt "$after" ]; then
+        track "$(tail -n 1 "$SPAWNS")"
         ok "a crash after a real-time signal is still restarted"
     else
         no "a crash after a real-time signal is still restarted"
