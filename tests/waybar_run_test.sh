@@ -64,14 +64,19 @@ STUB
 chmod +x "$sandbox/bin/waybar"
 
 start_supervisor() {
+    seen=$(wc -l <"$SPAWNS")
     "$WBR_BIN" </dev/null >"$sandbox/out" 2>&1 &
     sup=$!
     track "$sup"
-    # Wait for the first child rather than sleeping a guessed interval.
+    # Wait for the stub to record its own PID. The first child of the supervisor
+    # is not enough: its startup runs short-lived ones (date, wc, seq).
     n=0
     while [ "$n" -lt 50 ]; do
-        child=$(pgrep -P "$sup" 2>/dev/null | head -1)
-        [ -n "$child" ] && { track "$child"; return 0; }
+        if [ "$(wc -l <"$SPAWNS")" -gt "$seen" ]; then
+            child=$(tail -n 1 "$SPAWNS")
+            track "$child"
+            [ "$(awk '/^PPid:/{print $2}' "/proc/$child/status" 2>/dev/null)" = "$sup" ] && return 0
+        fi
         sleep 0.1
         n=$((n+1))
     done
@@ -165,7 +170,43 @@ else
 fi
 kill_all
 
-# --- 5. a bar that cannot start at all backs off ---
+# --- 5. a stray real-time signal leaves the bar alone ---
+# A refresh signal sent to the bare pattern `waybar`, without -x, also matches
+# waybar_run.sh. Bash dies of an
+# untrapped RT signal, and pdeathsig then takes the bar too, with nothing in the
+# run log. This repo's own senders use -x; another repo's test suite did not
+# (2026-12-18). The signal must neither kill the supervisor nor make `wait`
+# return early, which would start a second bar.
+if start_supervisor; then
+    c=$child
+    before=$(wc -l <"$SPAWNS")
+    for s in RTMIN RTMIN+9 RTMAX; do kill -"$s" "$sup" 2>/dev/null; sleep 0.3; done
+    sleep 1.5
+    after=$(wc -l <"$SPAWNS")
+    if alive "$sup" && alive "$c" && [ "$before" = "$after" ]; then
+        ok "a real-time signal to the supervisor leaves one live bar"
+    else
+        no "a real-time signal to the supervisor leaves one live bar" \
+           "supervisor $(alive "$sup" && echo alive || echo dead), bar $(alive "$c" && echo alive || echo dead), starts $before -> $after"
+    fi
+    # Crash recovery must still work after the signals.
+    kill -KILL "$c" 2>/dev/null
+    n=0
+    while [ "$n" -lt 50 ] && [ "$(wc -l <"$SPAWNS")" -le "$after" ]; do
+        sleep 0.1; n=$((n+1))
+    done
+    if [ "$(wc -l <"$SPAWNS")" -gt "$after" ]; then
+        track "$(tail -n 1 "$SPAWNS")"
+        ok "a crash after a real-time signal is still restarted"
+    else
+        no "a crash after a real-time signal is still restarted"
+    fi
+else
+    no "a real-time signal to the supervisor leaves one live bar" "supervisor never started a child"
+fi
+kill_all
+
+# --- 6. a bar that cannot start at all backs off ---
 # A flat `sleep 1` respawns roughly ten times in ten seconds, forever, with
 # nothing on screen and nothing logged anywhere a person looks.
 : >"$SPAWNS"
@@ -182,7 +223,7 @@ else
 fi
 kill_all
 
-# --- 6. restarts leave a trace ---
+# --- 7. restarts leave a trace ---
 # waybar's stderr goes to sway's tty and nothing records it. Diagnosing the
 # 2026-09-15 outage needed coredump forensics because of that.
 runlog="$XDG_STATE_HOME/waybar/run.log"
