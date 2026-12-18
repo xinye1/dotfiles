@@ -79,6 +79,19 @@ cleanup() { [ -n "$pid" ] && kill "$pid" 2>/dev/null; return 0; }
 trap 'exit 0' TERM INT HUP QUIT
 trap cleanup EXIT
 
+# Survive every real-time signal. waybar modules refresh on SIGRTMIN+N, and a
+# sender that gives pkill the bare pattern `waybar`, without -x, also matches
+# this script.
+# Untrapped, that kills bash without running the EXIT trap, and pdeathsig takes
+# the bar with it: no bar, no restart, no log line. tests/theme_test.sh keeps
+# this repo's senders anchored but cannot see other repos', and one of those
+# took the bar down on 2026-12-18 (§9.29). A no-op handler, not `trap ''`:
+# an ignored signal stays ignored across exec, so waybar's children would
+# inherit it.
+for sig in $(seq "$(kill -l RTMIN)" "$(kill -l RTMAX)"); do
+    trap : "$sig"
+done
+
 say "supervisor started (pid $$)"
 
 # A bar that cannot start at all -- a broken config, a missing module binary --
@@ -119,8 +132,13 @@ while :; do
     fi
     pid=$!
 
-    wait "$pid"
-    rc=$?
+    # A trapped signal makes `wait` return early with the bar still running, and
+    # falling through would start a second one. Wait again until it is gone.
+    while :; do
+        wait "$pid"
+        rc=$?
+        kill -0 "$pid" 2>/dev/null || break
+    done
     ran=$(( $(date +%s) - started ))
 
     if [ "$ran" -lt 5 ]; then

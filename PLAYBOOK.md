@@ -1604,6 +1604,16 @@ waybar anyway: a bar with degraded recovery is the pre-2026-09-15 status quo and
 and the supervision check below catches the orphan if one then appears. What it must not do is
 take that path in silence — that would hand back the exact bug this section is about.
 
+**A stray real-time signal was the hole that stayed open.** `pkill -RTMIN+9 waybar`, without `-x`,
+also matches `waybar_run.sh`. Bash dies of an untrapped RT signal without running its EXIT trap, and
+pdeathsig then takes the bar: no bar, no restart, no coredump, no log line. The `theme_test.sh` guard
+(§9.30) covers only the senders in this repo. On 2026-12-18 the test suite of another repo
+(`ebay-scout`) ran the real command, and the bar was gone for over seven hours. The supervisor now
+installs a no-op handler for every RT signal. It is a handler and not `trap ''`, because an ignored
+signal stays ignored across exec and would reach waybar's children. A handled signal also makes
+`wait` return early, so the script waits again while the bar is alive; without that, it would start
+a second bar. Senders must still use `-x`.
+
 Four smaller holes went with it:
 
 - `pid` is initialised before the loop. Under `set -u` an unset `$pid` makes the cleanup trap abort
@@ -1633,11 +1643,12 @@ name and cleaned up after itself with `pkill`. `tests/waybar_run_test.sh` theref
 it captured itself, and says so at the top.
 
 **The suite.** `sh tests/waybar_run_test.sh` — sandboxed, a fake `waybar` on `PATH` and a throwaway
-`$HOME`, never touches the live desktop. Six checks: crash restarts; TERM, HUP and KILL each take
-the bar down with the supervisor; an instantly-exiting bar is backed off rather than respawned at
+`$HOME`, never touches the live desktop. Eight checks: crash restarts; TERM, HUP and KILL each take
+the bar down with the supervisor; a real-time signal leaves one live bar, and a crash after it is
+still restarted; an instantly-exiting bar is backed off rather than respawned at
 1Hz; restarts reach the log. Point `WBR_BIN` at another copy to confirm the assertions can still
 fail — a green suite that cannot go red is the `gate-fixtures` trap (§9.25's sibling rule, applied
-in `tp_backup_test.sh`). This one was built by proving **4 of its 6 checks fail** against the
+in `tp_backup_test.sh`). This one was built by proving **4 of its first 6 checks fail** against the
 pre-fix script, two of them with the literal `PPid: 1` signature from the outage. The crash check
 SIGKILLs the stub rather than ABRTing it: the supervisor treats every exit alike, and an ABRT made
 the stub's `sleep` dump core, so each run raised a crash-watch report for `/usr/bin/sleep`.
