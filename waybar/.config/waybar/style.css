@@ -82,6 +82,7 @@
 #custom-herdr,
 #custom-recording,
 #custom-claude,
+#custom-ebay,
 #custom-keyboard-layout,
 #custom-awake,
 #cpu,
@@ -132,6 +133,7 @@
 #custom-herdr,
 #custom-recording,
 #custom-claude,
+#custom-ebay,
 #custom-keyboard-layout,
 #custom-awake,
 #cpu,
@@ -228,6 +230,13 @@
    this bar it measures 1.69:1 under nord, so the module read as blank rather
    than as quiet (§3.1, §9.28). */
 #custom-claude.stale    { color: @dim; }
+
+/* ebay-scout alerts: dim while nothing is new, amber for an alert under 30
+   minutes old, red for a critical one (2 minutes left, buy now, do not bid,
+   service error). `error` (no ntfy connection) stays dim: the tooltip says why. */
+#custom-ebay            { color: @dim; }
+#custom-ebay.alert      { color: @warning; }
+#custom-ebay.critical   { color: @critical; }
 
 #cpu.warning {
     color: @warning;

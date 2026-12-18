@@ -88,6 +88,7 @@
         "custom/recording",
         "custom/herdr",
         "custom/claude",
+        "custom/ebay",
         "clock",
         "tray",
         "custom/power"
@@ -235,6 +236,26 @@
         "format": "{}",
         "justify": "center",
         "on-click": "~/.config/waybar/scripts/herdr_blocked.py --focus"
+    },
+
+    // ebay-scout alerts (~/repos/ebay-scout, docs/waybar.md). The service runs on
+    // the VPS and sends each alert to an ntfy topic; this command subscribes to
+    // the topic (~/.config/ebay-scout/relay.toml) and prints one JSON line per
+    // change. No interval and no signal: it is one long-running process, and
+    // restart-interval brings it back if it exits. The fixed "eBay" format is
+    // deliberate: the command's own text is up to 40 characters, and this bar
+    // is vertical (see `width` above) -- the alert text lives in the tooltip.
+    // Classes: idle, alert (newest alert under 30 minutes old), critical, error.
+    // Full path because the session PATH has no ~/.local/bin. Only the click
+    // needs Tailscale.
+    "custom/ebay": {
+        "exec": "~/.local/bin/ebay-scout waybar --ntfy",
+        "return-type": "json",
+        "restart-interval": 10,
+        "format": "eBay",
+        "justify": "center",
+        "tooltip": true,
+        "on-click": "xdg-open http://ebay.xinye.io/"
     },
 
     // Recording indicator: a red dot while capture.py records, nothing otherwise.
