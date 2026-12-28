@@ -65,7 +65,7 @@ function y() {
 # Reddit API"), so imitate Chrome. --impersonate needs python-curl_cffi; the login
 # comes from Chrome's Default profile. Quote the URL. Extra yt-dlp options work.
 function rdl() {
-	yt-dlp --cookies-from-browser chrome --impersonate chrome -P ~/Downloads "$@"
+	yt-dlp --cookies-from-browser chrome:Default --impersonate chrome -P ~/Downloads "$@"
 }
 
 # --- mise: per-project tool versions ---------------------------------------
