@@ -26,6 +26,7 @@ poppler
 power-profiles-daemon
 python
 python-cairo
+python-curl_cffi
 python-gobject
 python-yaml
 ripgrep
@@ -47,4 +48,5 @@ waybar
 wf-recorder
 wl-clipboard
 yazi
+yt-dlp
 zbar

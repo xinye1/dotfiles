@@ -60,6 +60,14 @@ function y() {
 	return "$status"
 }
 
+# --- rdl: download a Reddit video --------------------------------------------
+# Reddit blocks yt-dlp's plain requests ("Your IP address is unable to access the
+# Reddit API"), so imitate Chrome. --impersonate needs python-curl_cffi; the login
+# comes from Chrome's Default profile. Quote the URL. Extra yt-dlp options work.
+function rdl() {
+	yt-dlp --cookies-from-browser chrome:Default --impersonate chrome -P ~/Downloads "$@"
+}
+
 # --- mise: per-project tool versions ---------------------------------------
 # Applies a repo's .mise.toml pins on cd (trading-platform-v2 pins python 3.12,
 # node 18, go 1.22). Activated *before* starship so the prompt's version modules
