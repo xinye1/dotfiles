@@ -13,6 +13,7 @@ package.json) go. Logs, scripts and notes stay, and the session can resume.
     claude-scratch-clean --dry-run
 """
 import argparse
+import math
 import os
 import shutil
 import sys
@@ -103,25 +104,27 @@ def main():
     ap.add_argument("--days", type=float, default=2)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
-    if args.days <= 0:
-        ap.error("--days must be more than 0")
+    if not (math.isfinite(args.days) and args.days > 0):  # nan passes a bare <= 0
+        ap.error("--days must be a number more than 0")
     if not args.root.is_dir():
         print(f"claude-scratch-clean: no {args.root}; nothing to do")
         return 0
 
     root = args.root.resolve()
     cutoff = time.time() - args.days * 86400
-    used = paths_in_use()
     freed = failed = 0
     for session in sorted(root.iterdir()):
         if session.is_symlink() or not session.is_dir():
             continue
         if newest(session) > cutoff:
             continue
-        if any(p == str(session) or p.startswith(f"{session}/") for p in used):
+        found = [(path, size(path)) for path in rebuildable(session)]
+        if not found:
             continue
-        for path in rebuildable(session):
-            n = size(path)
+        # Asked last, after the slow walks, so a process that just started counts.
+        if any(p == str(session) or p.startswith(f"{session}/") for p in paths_in_use()):
+            continue
+        for path, n in found:
             if not args.dry_run:
                 try:
                     shutil.rmtree(path)

@@ -88,6 +88,13 @@ class Clean(unittest.TestCase):
         self.run_tool()
         self.assertNotIn("node_modules", self.left())
 
+    def test_bad_days_is_refused(self):
+        for days in ("nan", "inf", "0", "-1"):
+            r = subprocess.run([TOOL, "--root", self.root, f"--days={days}"],
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 2, days)
+        self.assertIn("node_modules", self.left())
+
     def test_missing_root_is_fine(self):
         self.root = self.root / "absent"
         self.assertIn("nothing to do", self.run_tool())
