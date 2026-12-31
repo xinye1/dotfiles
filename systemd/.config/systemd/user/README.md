@@ -58,3 +58,12 @@ This package is unfolded: a new unit needs `stow -R systemd` first.
 
     systemctl --user daemon-reload
     systemctl --user enable --now crash-watch.service
+
+# claude-scratch-clean
+
+Daily. `/tmp` is RAM, and Claude sessions leave ~900 MB `node_modules` + `.next` copies in their
+scratch folders there. Deletes only those folders, only in sessions with no change for 2 days and
+no process using them; notes and logs stay. Preview: `claude-scratch-clean --dry-run`.
+
+    systemctl --user daemon-reload
+    systemctl --user enable --now claude-scratch-clean.timer

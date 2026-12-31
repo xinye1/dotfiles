@@ -282,6 +282,9 @@ quiet_suite hud_test.py
 # failure aborts.
 quiet_suite crash_test.py
 
+# The daily /tmp cleanup deletes files, so its guards must hold. Throwaway root only.
+quiet_suite claude_scratch_clean_test.py
+
 # The Claude Code status line: payload shapes captured from real renders,
 # including the all-zero one after /compact that once read as 0% context.
 quiet_suite statusline_test.py

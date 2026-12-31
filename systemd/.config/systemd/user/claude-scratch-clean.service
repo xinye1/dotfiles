@@ -1,0 +1,7 @@
+[Unit]
+Description=Free RAM: delete node_modules/.next that idle Claude sessions left in /tmp
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/claude-scratch-clean
+Nice=15
