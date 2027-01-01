@@ -138,5 +138,6 @@ setup:   - system packages           §4.1/§4.2 (pacman + AUR)
 setup:   - default web browser       env -u BROWSER xdg-settings set … (§8)
 setup:   - herdr                     its installer, then re-run this (§9.30)
 setup:   - herdr session backups     systemctl --user enable --now herdr-session-backup.timer
+setup:   - Claude /tmp cleanup       systemctl --user enable --now claude-scratch-clean.timer
 setup: When the desktop is up: sh tests/check_consumers.sh
 EOF

@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Delete rebuildable folders that idle Claude sessions left in /tmp.
+
+/tmp is a tmpfs, so every byte there is RAM. Claude sessions copy web projects
+into their scratch folders, and each copy brings ~900 MB of node_modules and
+.next. On 2026-12-31 that was 13 GB of 30. systemd's own rule waits 10 days.
+
+A session folder is skipped when anything in it changed within --days, or when
+one of our processes has a file, cwd or program in it. In the rest, only
+node_modules (beside a package.json and a lockfile) and .next (beside a
+package.json) go. Logs, scripts and notes stay, and the session can resume.
+
+    claude-scratch-clean --dry-run
+"""
+import argparse
+import math
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+
+LOCKS = ("pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock", "bun.lockb")
+
+
+def newest(root):
+    """Latest mtime/ctime under root. ctime too: installers restore old mtimes.
+
+    A folder we cannot list still counts through its own stamp. Our sessions run
+    as us, so one would have to chmod it (a new ctime) before writing inside.
+    """
+    def stamp(path):
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            return 0
+        return max(st.st_mtime, st.st_ctime)
+
+    last = stamp(root)
+    for base, dirs, files in os.walk(root):
+        for name in dirs + files:
+            last = max(last, stamp(os.path.join(base, name)))
+    return last
+
+
+def paths_in_use():
+    """Every path our processes hold open, run from, or map."""
+    used = set()
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            if proc.stat().st_uid != os.getuid():
+                continue
+            links = [proc / "cwd", proc / "exe", *(proc / "fd").iterdir()]
+        except OSError:
+            links = [proc / "cwd", proc / "exe"]
+        for link in links:
+            try:
+                used.add(os.readlink(link))
+            except OSError:
+                pass
+        try:
+            for line in (proc / "maps").read_text(errors="replace").splitlines():
+                parts = line.split(None, 5)
+                if len(parts) == 6:
+                    used.add(parts[5])
+        except OSError:
+            pass
+    return used
+
+
+def rebuildable(root):
+    """The node_modules and .next folders under root that an install remakes."""
+    found = []
+    for base, dirs, files in os.walk(root):
+        for name in ("node_modules", ".next"):
+            if name not in dirs:
+                continue
+            dirs.remove(name)  # never look for more inside one
+            path = Path(base, name)
+            if path.is_symlink() or "package.json" not in files:
+                continue
+            if name == "node_modules" and not any(lock in files for lock in LOCKS):
+                continue
+            found.append(path)
+    return found
+
+
+def size(root):
+    total = 0
+    for base, _, files in os.walk(root):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(base, name)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--root", type=Path, default=Path(f"/tmp/claude-{os.getuid()}/s"))
+    ap.add_argument("--days", type=float, default=2)
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+    if not (math.isfinite(args.days) and args.days > 0):  # nan passes a bare <= 0
+        ap.error("--days must be a number more than 0")
+    if not args.root.is_dir():
+        print(f"claude-scratch-clean: no {args.root}; nothing to do")
+        return 0
+
+    root = args.root.resolve()
+    cutoff = time.time() - args.days * 86400
+    freed = failed = 0
+    for session in sorted(root.iterdir()):
+        if session.is_symlink() or not session.is_dir():
+            continue
+        if newest(session) > cutoff:
+            continue
+        found = [(path, size(path)) for path in rebuildable(session)]
+        if not found:
+            continue
+        # Asked last, after the slow walks, so a process that just started counts.
+        if any(p == str(session) or p.startswith(f"{session}/") for p in paths_in_use()):
+            continue
+        for path, n in found:
+            if not args.dry_run:
+                try:
+                    shutil.rmtree(path)
+                except OSError as err:
+                    print(f"claude-scratch-clean: {path}: {err}", file=sys.stderr)
+                    failed = 1
+                    continue
+            freed += n
+            print(f"{'would delete' if args.dry_run else 'deleted'} {n >> 20} MB {path}")
+    print(f"claude-scratch-clean: {freed >> 20} MB {'to free' if args.dry_run else 'freed'}")
+    return failed
+
+
+if __name__ == "__main__":
+    sys.exit(main())
