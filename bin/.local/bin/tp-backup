@@ -78,7 +78,7 @@ notify() {
     [[ -n "${NTFY_TOPIC:-}" ]] || { echo "tp-backup: NTFY_TOPIC unset — alert NOT delivered: $title" >&2; return 1; }
     # --retry-all-errors: an unreachable network (exit 7) is not in curl's default
     # retry list. `-m` limits one attempt, --retry-max-time all of them.
-    curl -fsS -m 20 --retry $(( NET_WAIT_S / 5 )) --retry-delay 5 \
+    curl -fsS -m 20 --retry $(( (NET_WAIT_S + 4) / 5 )) --retry-delay 5 \
         --retry-max-time "$NET_WAIT_S" --retry-all-errors \
         -H "Title: ${title//$'\n'/ }" -H "Priority: $prio" \
         -d "${msg//$'\n'/ }" "${NTFY_SERVER:-https://ntfy.sh}/$NTFY_TOPIC" >/dev/null

@@ -35,7 +35,7 @@ bad()  { printf '  FAIL  %s\n' "$1"; fail=$((fail + 1)); }
 check(){ if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want [$3], got [$2])"; fi; }
 
 SANDBOX="$(mktemp -d)"
-trap 'rm -rf "$SANDBOX"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$SANDBOX"' EXIT
 
 G="git -c user.email=t@test -c user.name=test -c init.defaultBranch=main -c commit.gpgsign=false"
 
@@ -547,7 +547,11 @@ class H(http.server.BaseHTTPRequestHandler):
 time.sleep(delay)
 http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 PY
-free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+# Four ports, all held at once while choosing, so no two cases share one.
+read -r P1 P2 P3 P4 < <(python3 -c 'import socket
+held = [socket.socket() for _ in range(4)]
+for s in held: s.bind(("127.0.0.1", 0))
+print(*(s.getsockname()[1] for s in held))')
 
 # late_env NAME PORT: a throwaway $HOME whose backup host and ntfy are loopback.
 late_env() {
@@ -573,14 +577,15 @@ CONF
 late_run() {   # late_run NAME WAIT CMD...
     local h="$SANDBOX/$1" w="$2"; shift 2
     env HOME="$h" XDG_STATE_HOME="$h/state" TPB_CONF="$h/.config/tp-backup/config" \
-        TPB_NET_WAIT_S="$w" PATH="$h/bin:$PATH" "$@" > "$h/out" 2>&1
+        TPB_NET_WAIT_S="$w" PATH="$h/bin:$PATH" \
+        no_proxy=127.0.0.1 NO_PROXY=127.0.0.1 "$@" > "$h/out" 2>&1
 }
 
-P1=$(free_port); late_env late-check "$P1"
+late_env late-check "$P1"
 python3 "$SANDBOX/late.py" 2 "$P1" "$SANDBOX/late-check/posts" & S1=$!
 late_run late-check 30 "$TPB_BIN" check & R1=$!
 
-P2=$(free_port); late_env late-alert "$P2"
+late_env late-alert "$P2"
 python3 "$SANDBOX/late.py" 2 "$P2" "$SANDBOX/late-alert/posts" & S2=$!
 late_run late-alert 30 "$TPB_BIN" watchdog & R2=$!   # never run: everything is stale
 
@@ -592,12 +597,12 @@ s = open(sys.argv[1]).read()
 s = s[s.index("\nExecStart="):].replace("\\\n", " ")
 print(s[s.index("'") + 1:s.rindex("'")].replace("%i", "check"))
 PY
-P3=$(free_port); late_env late-unit "$P3"
+late_env late-unit "$P3"
 python3 "$SANDBOX/late.py" 2 "$P3" "$SANDBOX/late-unit/posts" & S3=$!
 late_run late-unit 30 bash "$SANDBOX/failed.sh" & R3=$!
 
 # A network that never comes must still fail, soon and loudly: no endless wait.
-P4=$(free_port); late_env no-net "$P4"
+late_env no-net "$P4"
 t0=$SECONDS; late_run no-net 2 "$TPB_BIN" check; rc4=$?; took=$((SECONDS - t0))
 
 # All four ran at the same time; collect them.
