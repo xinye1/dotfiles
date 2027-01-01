@@ -547,9 +547,9 @@ class H(http.server.BaseHTTPRequestHandler):
 time.sleep(delay)
 http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 PY
-# Four ports, all held at once while choosing, so no two cases share one.
-read -r P1 P2 P3 P4 < <(python3 -c 'import socket
-held = [socket.socket() for _ in range(4)]
+# Five ports, all held at once while choosing, so no two cases share one.
+read -r P1 P2 P3 P4 P5 < <(python3 -c 'import socket
+held = [socket.socket() for _ in range(5)]
 for s in held: s.bind(("127.0.0.1", 0))
 print(*(s.getsockname()[1] for s in held))')
 
@@ -601,6 +601,13 @@ late_env late-unit "$P3"
 python3 "$SANDBOX/late.py" 2 "$P3" "$SANDBOX/late-unit/posts" & S3=$!
 late_run late-unit 30 bash "$SANDBOX/failed.sh" & R3=$!
 
+# The source is emptied DURING the wait: the empty-source guard must still see it.
+late_env late-media "$P5"; M="$SANDBOX/late-media/src"; mkdir -p "$M"; echo x > "$M/clip"
+printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/late-media/bin/mountpoint"; chmod +x "$SANDBOX/late-media/bin/mountpoint"
+python3 "$SANDBOX/late.py" 3 "$P5" "$SANDBOX/late-media/posts" & S5=$!
+TPB_MEDIA_SRC="$M" late_run late-media 30 "$TPB_BIN" media & R5=$!
+( sleep 1; rm "$M/clip" ) &
+
 # A network that never comes must still fail, soon and loudly: no endless wait.
 late_env no-net "$P4"
 t0=$SECONDS; late_run no-net 2 "$TPB_BIN" check; rc4=$?; took=$((SECONDS - t0))
@@ -614,8 +621,17 @@ wait "$R2"
 if grep -q 'Backup STALE' "$SANDBOX/late-alert/posts" 2>/dev/null
 then ok "late network: the watchdog alert is delivered"
 else bad "late network: the watchdog alert is delivered"; fi
+wait "$R5"; rc=$?
+if [ "$rc" -ne 0 ] && grep -q 'mounted but empty' "$SANDBOX/late-media/out" \
+   && [ ! -f "$SANDBOX/late-media/state/tp-backup/last-success-media" ]
+then ok "late network: media emptied during the wait is refused, not stamped"
+else bad "late network: media emptied during the wait is refused, not stamped (exit $rc)"; fi
+# substrate has the same shape but too many real sources to fake: check the order.
+if awk '/^cmd_substrate\(\) \{/{f=1} f&&/wait_for_host/{w=NR} f&&/flock -n/{exit !(w&&w<NR)}' "$TPB_BIN"
+then ok "substrate waits before its lock and source checks"
+else bad "substrate waits before its lock and source checks"; fi
 wait "$R3"; rc=$?
-kill "$S1" "$S2" "$S3"; wait "$S1" "$S2" "$S3" 2>/dev/null
+kill "$S1" "$S2" "$S3" "$S5"; wait "$S1" "$S2" "$S3" "$S5" 2>/dev/null
 check "late network: the failure-alert unit succeeds" "$rc" "0"
 if grep -q 'tp-backup check FAILED' "$SANDBOX/late-unit/posts" 2>/dev/null
 then ok "late network: the failure alert is delivered"

@@ -128,7 +128,15 @@ _assert_licence_excludes() {
 
 # Wait until the storage box accepts a connection. Never fails by itself: after
 # the limit restic runs anyway, so the error in the log is the real one.
+#
+# restic_ro calls this, so no job can forget it. A job that VALIDATES its source
+# first must also call it at its top: otherwise the wait sits between the check
+# and the snapshot, and a source emptied meanwhile is recorded as a success. The
+# wait happens once per run, so restic_ro then adds none.
+NET_WAITED=0
 wait_for_host() {
+    (( NET_WAITED == 0 )) || return 0
+    NET_WAITED=1
     local host="${TPB_HOST#*@}" end=$(( SECONDS + NET_WAIT_S ))
     (( NET_WAIT_S > 0 )) || return 0
     until timeout 5 bash -c ': < "/dev/tcp/$1/$2"' _ "$host" "$TPB_SSH_PORT" 2>/dev/null; do
@@ -414,6 +422,7 @@ cmd_daily() {
 # ── Tier 4: substrate, guarded against torn capture (finding R13) ───────────
 # The writer takes the lock; absence of the lock is EVIDENCE, not an assumption.
 cmd_substrate() {
+    wait_for_host   # before the lock and the source checks, never after them
     # HOLD the lock for the whole backup. Merely testing for it is a TOCTOU race:
     # a sweep starting one second later would write into the tree mid-snapshot.
     local lock="$LOCKDIR/substrate-writer.lock" lockfd
@@ -490,6 +499,7 @@ cmd_substrate() {
 # that exist nowhere else, on a single exFAT drive with no redundancy and no
 # checksums.
 cmd_media() {
+    wait_for_host   # before the mount and source checks, never after them
     # Overridable only so the guards below can be exercised against a scratch
     # directory; unset, they are the real paths.
     local SRC="${TPB_MEDIA_SRC:-/mnt/ext/films/general/recordings}"
