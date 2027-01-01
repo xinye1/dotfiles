@@ -25,6 +25,10 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TPB_BIN="${TPB_BIN:-$REPO_ROOT/bin/.local/bin/tp-backup}"
 
+# The sandbox configs name a host that does not exist; do not wait for it.
+# The late-network section below sets its own value.
+export TPB_NET_WAIT_S=0
+
 pass=0; fail=0
 ok()   { printf '  ok    %s\n' "$1"; pass=$((pass + 1)); }
 bad()  { printf '  FAIL  %s\n' "$1"; fail=$((fail + 1)); }
@@ -524,6 +528,102 @@ else bad "daily: restic backup was actually invoked (vault snapshot really taken
 if grep -q 'git capture failed' "$SANDBOX/daily6.out"
 then ok "daily: failure message attributes it to the git capture, not the vault"
 else bad "daily: failure message attributes it to the git capture, not the vault"; fi
+
+# ── the network comes up late (2026-10-26) ──────────────────────────────────
+# The laptop woke, systemd fired every missed timer in the same second, and Wi-Fi
+# connected seconds later: the check failed, and so did both alerts about it.
+# One loopback server that starts LATE stands in for the storage box and ntfy.
+# Nothing here leaves this machine.
+cat > "$SANDBOX/late.py" <<'PY'
+"""late.py DELAY PORT LOG: listen on loopback after DELAY s; log each POST title."""
+import http.server, sys, time
+delay, port, log = float(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        with open(log, "a") as f: f.write(self.headers.get("Title", "") + "\n")
+        self.send_response(200); self.send_header("Content-Length", "0"); self.end_headers()
+    def log_message(self, *a): pass
+time.sleep(delay)
+http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+PY
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+
+# late_env NAME PORT: a throwaway $HOME whose backup host and ntfy are loopback.
+late_env() {
+    mkdir -p "$SANDBOX/$1/.config/tp-backup" "$SANDBOX/$1/bin"
+    cat > "$SANDBOX/$1/.config/tp-backup/config" <<CONF
+TPB_HOST=user@127.0.0.1
+TPB_REPO_PATH=none
+TPB_SSH_PORT=$2
+TPB_KEY_BACKUP=/dev/null
+TPB_KEY_MAINT=/dev/null
+TPB_PASSWORD_FILE=/dev/null
+TPB_RESTIC=$SANDBOX/$1/bin/restic
+TPB_SSD_REPO=$SANDBOX/none
+NTFY_TOPIC=test
+NTFY_SERVER=http://127.0.0.1:$2
+CONF
+    # restic succeeds only if the host is reachable at the moment it starts.
+    printf '#!/bin/bash\necho ran >> "%s/restic.log"\n: < /dev/tcp/127.0.0.1/%s\n' \
+        "$SANDBOX/$1" "$2" > "$SANDBOX/$1/bin/restic"
+    printf '#!/bin/sh\necho stub journal\n' > "$SANDBOX/$1/bin/journalctl"
+    chmod +x "$SANDBOX/$1/bin/restic" "$SANDBOX/$1/bin/journalctl"
+}
+late_run() {   # late_run NAME WAIT CMD...
+    local h="$SANDBOX/$1" w="$2"; shift 2
+    env HOME="$h" XDG_STATE_HOME="$h/state" TPB_CONF="$h/.config/tp-backup/config" \
+        TPB_NET_WAIT_S="$w" PATH="$h/bin:$PATH" "$@" > "$h/out" 2>&1
+}
+
+P1=$(free_port); late_env late-check "$P1"
+python3 "$SANDBOX/late.py" 2 "$P1" "$SANDBOX/late-check/posts" & S1=$!
+late_run late-check 30 "$TPB_BIN" check & R1=$!
+
+P2=$(free_port); late_env late-alert "$P2"
+python3 "$SANDBOX/late.py" 2 "$P2" "$SANDBOX/late-alert/posts" & S2=$!
+late_run late-alert 30 "$TPB_BIN" watchdog & R2=$!   # never run: everything is stale
+
+# The OnFailure unit, run as systemd would: its own script, %i filled in.
+UNIT="${TPB_FAILED_UNIT:-$REPO_ROOT/systemd/.config/systemd/user/tp-backup-failed@.service}"
+python3 - "$UNIT" > "$SANDBOX/failed.sh" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+s = s[s.index("\nExecStart="):].replace("\\\n", " ")
+print(s[s.index("'") + 1:s.rindex("'")].replace("%i", "check"))
+PY
+P3=$(free_port); late_env late-unit "$P3"
+python3 "$SANDBOX/late.py" 2 "$P3" "$SANDBOX/late-unit/posts" & S3=$!
+late_run late-unit 30 bash "$SANDBOX/failed.sh" & R3=$!
+
+# A network that never comes must still fail, soon and loudly: no endless wait.
+P4=$(free_port); late_env no-net "$P4"
+t0=$SECONDS; late_run no-net 2 "$TPB_BIN" check; rc4=$?; took=$((SECONDS - t0))
+
+# All four ran at the same time; collect them.
+wait "$R1"; rc=$?
+check "late network: the check waits, then succeeds" "$rc" "0"
+check "late network: restic starts once, after the host answers" \
+      "$(grep -c ran "$SANDBOX/late-check/restic.log" 2>/dev/null)" "1"
+wait "$R2"
+if grep -q 'Backup STALE' "$SANDBOX/late-alert/posts" 2>/dev/null
+then ok "late network: the watchdog alert is delivered"
+else bad "late network: the watchdog alert is delivered"; fi
+wait "$R3"; rc=$?
+kill "$S1" "$S2" "$S3"; wait "$S1" "$S2" "$S3" 2>/dev/null
+check "late network: the failure-alert unit succeeds" "$rc" "0"
+if grep -q 'tp-backup check FAILED' "$SANDBOX/late-unit/posts" 2>/dev/null
+then ok "late network: the failure alert is delivered"
+else bad "late network: the failure alert is delivered"; fi
+
+if [ "$rc4" -ne 0 ] && [ "$took" -le 15 ]; then ok "no network: the check fails within its limit"
+else bad "no network: the check fails within its limit (exit $rc4, ${took}s)"; fi
+if grep -q 'not reachable after 2s' "$SANDBOX/no-net/out"
+then ok "no network: the log names the unreachable host"
+else bad "no network: the log names the unreachable host"; fi
+if [ ! -f "$SANDBOX/no-net/state/tp-backup/last-success-check" ]
+then ok "no network: the check is not stamped as a success"
+else bad "no network: the check is not stamped as a success"; fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

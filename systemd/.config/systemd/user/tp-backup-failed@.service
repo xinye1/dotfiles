@@ -18,10 +18,13 @@ Type=oneshot
 # systemd's own narrative (which a bare SYSLOG_IDENTIFIER match would lose,
 # because those come from init.scope). Script output goes LAST so that when
 # `tail -c` truncates, the diagnosis is what survives.
+#
+# The curl retries cover a wake from suspend, when this runs before Wi-Fi is up
+# (2026-10-26: the check failed for want of a network, and so did this alert).
 ExecStart=/bin/bash -c 'set -euo pipefail; source "$HOME/.config/tp-backup/config"; \
   body="$( { journalctl --user -u tp-backup-%i.service -n 30 --no-pager; \
              echo "--- tp-backup output (unattributed on a fast failure) ---"; \
              journalctl --user SYSLOG_IDENTIFIER=tp-backup --since -30min -n 25 --no-pager; \
            } 2>&1 | tail -c 3500 )"; \
-  curl -fsS -m 20 -H "Title: tp-backup %i FAILED" -H "Priority: urgent" \
+  curl -fsS -m 20 --retry 24 --retry-delay 5 --retry-max-time 120 --retry-all-errors -H "Title: tp-backup %i FAILED" -H "Priority: urgent" \
   -d "$body" "$NTFY_SERVER/$NTFY_TOPIC" >/dev/null'

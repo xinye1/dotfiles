@@ -65,12 +65,21 @@ TPB_SHARADAR_ROOT="$(readlink -f "$HOME/data/sharadar" 2>/dev/null || printf '%s
 SSD_REPO="${TPB_SSD_REPO:-/mnt/ext/backups/tp2-restic}"
 SSD_MAX_H="${TPB_SSD_MAX_H:-720}"
 
+# ── a network that comes up late ────────────────────────────────────────────
+# On wake systemd fires every missed timer in the same second, and Wi-Fi connects
+# a few seconds later. On 2026-10-26 (and 08-28) that failed the backup job AND
+# every alert about it, so nobody was told. Both now wait this long, in seconds.
+NET_WAIT_S="${TPB_NET_WAIT_S:-120}"
+
 # ── alerting ────────────────────────────────────────────────────────────────
 # Self-contained by design: no repo checkout, no repo .env (finding F10).
 notify() {
     local title="$1" msg="$2" prio="${3:-default}"
     [[ -n "${NTFY_TOPIC:-}" ]] || { echo "tp-backup: NTFY_TOPIC unset — alert NOT delivered: $title" >&2; return 1; }
-    curl -fsS -m 20 \
+    # --retry-all-errors: an unreachable network (exit 7) is not in curl's default
+    # retry list. `-m` limits one attempt, --retry-max-time all of them.
+    curl -fsS -m 20 --retry $(( NET_WAIT_S / 5 )) --retry-delay 5 \
+        --retry-max-time "$NET_WAIT_S" --retry-all-errors \
         -H "Title: ${title//$'\n'/ }" -H "Priority: $prio" \
         -d "${msg//$'\n'/ }" "${NTFY_SERVER:-https://ntfy.sh}/$NTFY_TOPIC" >/dev/null
 }
@@ -117,8 +126,23 @@ _assert_licence_excludes() {
     done
 }
 
+# Wait until the storage box accepts a connection. Never fails by itself: after
+# the limit restic runs anyway, so the error in the log is the real one.
+wait_for_host() {
+    local host="${TPB_HOST#*@}" end=$(( SECONDS + NET_WAIT_S ))
+    (( NET_WAIT_S > 0 )) || return 0
+    until timeout 5 bash -c ': < "/dev/tcp/$1/$2"' _ "$host" "$TPB_SSH_PORT" 2>/dev/null; do
+        if (( SECONDS >= end )); then
+            echo "tp-backup: backup host not reachable after ${NET_WAIT_S}s; trying anyway" >&2
+            return 0
+        fi
+        sleep 1
+    done
+}
+
 restic_ro() {   # append-only key: backup, check, list. Cannot delete.
     [[ "${1:-}" == "backup" ]] && _assert_licence_excludes "$@"
+    wait_for_host
     env -u SSH_AUTH_SOCK "$TPB_RESTIC" \
         -o rclone.program="$SSH_BASE -i $TPB_KEY_BACKUP $TPB_HOST" \
         -o rclone.args="forced-by-authorized-keys" \

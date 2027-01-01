@@ -10,6 +10,12 @@ repo — `docs/superpowers/specs/2026-08-24-local-backup-regime-design.md` and
     systemctl --user enable --now tp-backup-daily.timer tp-backup-substrate.timer \
                                   tp-backup-check.timer tp-backup-watchdog.timer
 
+## Late network
+
+After a wake, missed timers fire before Wi-Fi is up. Each job that uses the storage box waits up to
+`TPB_NET_WAIT_S` seconds (default 120) for it, and every alert retries for as long. The `OnFailure`
+alert has the same limit written into `tp-backup-failed@.service`.
+
 ## Machine-local config is NOT in this repo
 
 `~/.config/tp-backup/config` holds the repository host, key paths and the **ntfy topic** —
