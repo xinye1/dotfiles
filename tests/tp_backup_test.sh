@@ -547,9 +547,9 @@ class H(http.server.BaseHTTPRequestHandler):
 time.sleep(delay)
 http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 PY
-# Five ports, all held at once while choosing, so no two cases share one.
-read -r P1 P2 P3 P4 P5 < <(python3 -c 'import socket
-held = [socket.socket() for _ in range(5)]
+# Seven ports, all held at once while choosing, so no two cases share one.
+read -r P1 P2 P3 P4 P5 P6 P7 < <(python3 -c 'import socket
+held = [socket.socket() for _ in range(7)]
 for s in held: s.bind(("127.0.0.1", 0))
 print(*(s.getsockname()[1] for s in held))')
 
@@ -601,6 +601,27 @@ late_env late-unit "$P3"
 python3 "$SANDBOX/late.py" 2 "$P3" "$SANDBOX/late-unit/posts" & S3=$!
 late_run late-unit 30 bash "$SANDBOX/failed.sh" & R3=$!
 
+# Jellyfin's root-scope alerts: the OnFailure unit, and the dump script's own notify().
+JFD="${JFD_ROOT:-$REPO_ROOT/systemd-system}"
+late_env late-jf-unit "$P6"
+python3 - "$JFD/etc/systemd/system/jellyfin-state-dump-failed.service" \
+    "$SANDBOX/late-jf-unit/.config/tp-backup/config" > "$SANDBOX/jf-failed.sh" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+s = s[s.index("\nExecStart="):].replace("\\\n", " ")
+s = s[s.index("'") + 1:s.rindex("'")]
+assert "/etc/jellyfin-state-dump.conf" in s
+print(s.replace("/etc/jellyfin-state-dump.conf", sys.argv[2]))
+PY
+python3 "$SANDBOX/late.py" 2 "$P6" "$SANDBOX/late-jf-unit/posts" & S6=$!
+late_run late-jf-unit 30 bash "$SANDBOX/jf-failed.sh" & R6=$!
+late_env late-jf-dump "$P7"
+{ echo 'set -Eeuo pipefail; source "$HOME/.config/tp-backup/config"'
+  sed -n '/^notify() {/,/^}/p' "$JFD/usr/local/bin/jellyfin-state-dump"
+  echo 'notify "Jellyfin backup FAILED" "test" urgent'; } > "$SANDBOX/jf-notify.sh"
+python3 "$SANDBOX/late.py" 2 "$P7" "$SANDBOX/late-jf-dump/posts" & S7=$!
+late_run late-jf-dump 30 bash "$SANDBOX/jf-notify.sh" & R7=$!
+
 # The source is emptied DURING the wait: the empty-source guard must still see it.
 late_env late-media "$P5"; M="$SANDBOX/late-media/src"; mkdir -p "$M"; echo x > "$M/clip"
 printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/late-media/bin/mountpoint"; chmod +x "$SANDBOX/late-media/bin/mountpoint"
@@ -612,7 +633,7 @@ TPB_MEDIA_SRC="$M" late_run late-media 30 "$TPB_BIN" media & R5=$!
 late_env no-net "$P4"
 t0=$SECONDS; late_run no-net 2 "$TPB_BIN" check; rc4=$?; took=$((SECONDS - t0))
 
-# All four ran at the same time; collect them.
+# All of them ran at the same time; collect them.
 wait "$R1"; rc=$?
 check "late network: the check waits, then succeeds" "$rc" "0"
 check "late network: restic starts once, after the host answers" \
@@ -636,6 +657,13 @@ check "late network: the failure-alert unit succeeds" "$rc" "0"
 if grep -q 'tp-backup check FAILED' "$SANDBOX/late-unit/posts" 2>/dev/null
 then ok "late network: the failure alert is delivered"
 else bad "late network: the failure alert is delivered"; fi
+
+wait "$R6"; wait "$R7"
+kill "$S6" "$S7"; wait "$S6" "$S7" 2>/dev/null
+check "late network: Jellyfin's failure-alert unit delivers" \
+      "$(cat "$SANDBOX/late-jf-unit/posts" 2>/dev/null)" "jellyfin-state-dump FAILED"
+check "late network: the Jellyfin dump script's own alert is delivered" \
+      "$(cat "$SANDBOX/late-jf-dump/posts" 2>/dev/null)" "Jellyfin backup FAILED"
 
 if [ "$rc4" -ne 0 ] && [ "$took" -le 15 ]; then ok "no network: the check fails within its limit"
 else bad "no network: the check fails within its limit (exit $rc4, ${took}s)"; fi

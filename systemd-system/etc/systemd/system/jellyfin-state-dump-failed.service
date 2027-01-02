@@ -19,10 +19,13 @@ Type=oneshot
 # unit runs as root, same as the service it alerts for, so it must not trust
 # a file the login user can write (see jellyfin-state-dump's own header and
 # deploy.sh's NTFY_TOPIC extraction, which apply the same rule to themselves).
+#
+# The curl retries cover a wake from suspend, when this runs before Wi-Fi is up
+# (the same lesson as tp-backup-failed@.service, 2026-10-26).
 ExecStart=/bin/bash -c 'set -euo pipefail; source /etc/jellyfin-state-dump.conf; \
   body="$( { journalctl -u jellyfin-state-dump.service -n 30 --no-pager; \
              echo "--- jellyfin-state-dump output (unattributed on a fast failure) ---"; \
              journalctl SYSLOG_IDENTIFIER=jellyfin-state-dump --since -30min -n 25 --no-pager; \
            } 2>&1 | tail -c 3500 )"; \
-  curl -fsS -m 20 -H "Title: jellyfin-state-dump FAILED" -H "Priority: urgent" \
+  curl -fsS -m 20 --retry 24 --retry-delay 5 --retry-max-time 120 --retry-all-errors -H "Title: jellyfin-state-dump FAILED" -H "Priority: urgent" \
   -d "$body" "$NTFY_SERVER/$NTFY_TOPIC" >/dev/null'

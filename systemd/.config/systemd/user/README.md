@@ -14,7 +14,8 @@ repo — `docs/superpowers/specs/2026-08-24-local-backup-regime-design.md` and
 
 After a wake, missed timers fire before Wi-Fi is up. Each job that uses the storage box waits up to
 `TPB_NET_WAIT_S` seconds (default 120) for it, and every alert retries for as long. The `OnFailure`
-alert has the same limit written into `tp-backup-failed@.service`.
+alert has the same limit written into `tp-backup-failed@.service`, and so do the two Jellyfin dump
+alerts in `systemd-system/`.
 
 ## Machine-local config is NOT in this repo
 

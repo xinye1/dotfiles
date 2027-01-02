@@ -53,7 +53,8 @@ source "$CONF"
 notify() {
     local title="$1" msg="$2" prio="${3:-default}"
     [[ -n "${NTFY_TOPIC:-}" ]] || { echo "jellyfin-state-dump: NTFY_TOPIC unset — alert NOT delivered: $title" >&2; return 1; }
-    curl -fsS -m 20 \
+    # Retries: after a wake, the timer fires before Wi-Fi is up.
+    curl -fsS -m 20 --retry 24 --retry-delay 5 --retry-max-time 120 --retry-all-errors \
         -H "Title: ${title//$'\n'/ }" -H "Priority: $prio" \
         -d "${msg//$'\n'/ }" "${NTFY_SERVER:-https://ntfy.sh}/$NTFY_TOPIC" >/dev/null
 }
